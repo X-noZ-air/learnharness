@@ -258,24 +258,22 @@ class ReleaseTests(unittest.TestCase):
         future_commit = self.git_commit("Commit outside the run history")
         self.git("checkout", "--detach", run_commit)
 
-        def target(event, merge_sha="", upstream_tag=""):
+        def target(event, merge_sha=""):
             return subprocess.run(["bash", ROOT / "scripts/werft-release-target.sh"], cwd=self.work,
                                   capture_output=True, text=True, env={
                                       **os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_SHA": run_commit,
-                                      "MERGE_SHA": merge_sha, "UPSTREAM_TAG": upstream_tag,
+                                      "MERGE_SHA": merge_sha,
                                   })
 
-        for event, merge_sha, upstream_tag in [
-            ("push", "", ""), ("workflow_dispatch", merged, "v0.7.0"),
-            ("workflow_dispatch", merged, "v0.8.0"),
-            ("workflow_dispatch", run_commit, ""),
+        for event, merge_sha in [
+            ("push", ""), ("workflow_dispatch", merged), ("workflow_dispatch", run_commit),
         ]:
             with self.subTest(event=event, merge_sha=merge_sha):
-                result = target(event, merge_sha, upstream_tag)
+                result = target(event, merge_sha)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), "v0.8.0")
 
-        result = target("workflow_dispatch", future_commit, "v0.9.0")
+        result = target("workflow_dispatch", future_commit)
         self.assertEqual(result.returncode, 1)
         self.assertIn("contained", result.stderr)
 

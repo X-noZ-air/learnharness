@@ -38,8 +38,6 @@ with read-only permissions, no persisted checkout credentials, and npm caching
 disabled. CI retries the full plan-label browser smoke up to twice. Three
 failed attempts leave the Linux job red. The trusted poller posts `werft/ci`
 only after it verifies the dispatched run and both required jobs.
-Windows and macOS standalone checks run separately on pushes to `werft` or by
-manual dispatch.
 The separate **Werft feature CI status** reporter sets that context for ordinary
 pull requests, including changes to workflows and scripts, when CI succeeds.
 Firstmate reviews delivery automation before merging those pull requests. The

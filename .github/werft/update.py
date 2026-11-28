@@ -454,9 +454,7 @@ def complete(api, repo, journal, candidate, release, base, replay, merge_sha=Non
         if workflow is None:
             outcome["release"] = "release workflow not present"
         else:
-            handoff = api.dispatch("werft-release.yml", PRODUCT_BASE, {
-                "merge_sha": merge_sha, "upstream_tag": release["tag"],
-            })
+            handoff = api.dispatch("werft-release.yml", PRODUCT_BASE, {"merge_sha": merge_sha})
             outcome["release"] = f"https://github.com/{FORK}/actions/runs/{handoff['workflow_run_id']}"
 
     journal.data.update(accepted=release, candidate=None,

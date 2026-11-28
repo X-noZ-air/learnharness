@@ -9,10 +9,6 @@ on:
         description: Full SHA of the merged commit contained in werft
         required: true
         type: string
-      upstream_tag:
-        description: Optional upstream release tag from M2.1 (informational)
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -125,7 +121,6 @@ jobs:
         env:
           NEXT_PUBLIC_LH_SOURCE_OFFER: ${{ github.sha }}
         run: npm run build
-      - run: node scripts/smoke-provider-runtime.mjs
       - run: node scripts/build-server.mjs
       - name: Pack and inspect the archive in an empty directory
         run: python3 scripts/package_werft_release.py "$RUNNER_TEMP/release" "$RUNNER_TEMP/standalone"

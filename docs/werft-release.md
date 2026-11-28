@@ -18,8 +18,7 @@ The fork's default branch is `werft`, and release workflows are dispatched there
 Both triggers build the `werft` commit that GitHub assigns to the run. A push
 builds the pushed commit. The [upstream update automation](werft-updates.md)
 dispatches `werft-release.yml` on `werft` after merging with the built-in GitHub
-token. It supplies the full merged commit as `merge_sha` and can include the
-informational `upstream_tag` input.
+token. It supplies the full merged commit as `merge_sha`.
 
 The dispatch accepts the run commit itself or an ancestor as `merge_sha`.
 When `werft` has advanced, the newer run commit covers the merge. For either
