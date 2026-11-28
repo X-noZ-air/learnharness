@@ -122,7 +122,7 @@ Additional runtime gates have prerequisites:
 
 | Check | Prerequisite / purpose |
 | --- | --- |
-| `node scripts/smoke-provider-runtime.mjs` | Fresh build; traced provider payload/runtime paths with fixtures. Also used during packaging. |
+| `node scripts/smoke-provider-runtime.mjs` | Fresh build; traced provider payload/runtime paths with fixtures. See [desktop packaging](desktop-release.md) and [Werft releases](werft-release.md) for the checks each release runs. |
 | `node scripts/smoke-narrow-viewports.mjs` | Fresh build and Chrome on Linux or macOS. Runs in CI on Linux. See [narrow layout](#narrow-layout) for coverage. |
 | `node scripts/smoke-maintenance.mjs` | POSIX, no dev server running. Exercises [server maintenance](server-maintenance.md) with delayed model responses, plugin work, and a profile restart. |
 | `node scripts/smoke-maintenance-dismissals.mjs` | POSIX, Chrome, no dev server running. Verifies that late quiz and practice dismissals preserve the prompt and draft in the browser. Runs in CI on Linux. |

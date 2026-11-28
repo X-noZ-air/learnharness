@@ -17,6 +17,7 @@
 - [Tool-content recovery](tool-content-recovery.md) — display-only recovery of model-authored escaping defects.
 - [Desktop builds and releases](desktop-release.md) — packaging, release gates, and updates.
 - [Server maintenance](server-maintenance.md) - local drain control and safe process replacement.
+- [Werft standalone releases](werft-release.md) - Linux server packaging, provenance, and rebuilding from source.
 - [Werft upstream updates](werft-updates.md) - fork integration and release handoff.
 
 ## Teaching method
