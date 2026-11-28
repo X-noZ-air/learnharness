@@ -336,6 +336,7 @@ describe("desktop release workflow", () => {
 		with?: { script?: string; "xcode-version"?: string };
 	};
 	type Workflow = {
+		on?: unknown;
 		concurrency: { group: string; "cancel-in-progress": boolean };
 		jobs: Record<string, {
 			needs?: string | string[]; steps: Step[]; "runs-on"?: string;
@@ -415,12 +416,12 @@ describe("desktop release workflow", () => {
 
 	it("keeps the Linux standalone job required and desktop standalone jobs off pull requests", () => {
 		const ci = yaml.load(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
-		assert.deepEqual(ci.jobs.standalone.strategy.matrix.include, [
+		assert.deepEqual(ci.jobs.standalone?.strategy?.matrix.include, [
 			{ os: "ubuntu-24.04", platform: "linux-x64" },
 		]);
 		const desktop = yaml.load(readFileSync(new URL("../.github/workflows/werft-desktop-standalone.yml", import.meta.url), "utf8"));
 		assert.deepEqual(desktop.on, { push: { branches: ["werft"] }, workflow_dispatch: null });
-		assert.deepEqual(desktop.jobs.standalone.strategy.matrix.include, [
+		assert.deepEqual(desktop.jobs.standalone?.strategy?.matrix.include, [
 			{ os: "macos-15", platform: "mac-arm64" },
 			{ os: "windows-2025", platform: "windows-x64" },
 		]);
