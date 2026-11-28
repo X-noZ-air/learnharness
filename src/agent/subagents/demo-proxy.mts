@@ -92,7 +92,13 @@ export async function demoProxySwitches(): Promise<string[]> {
 					...upstream, path: url.pathname + url.search,
 					method: incoming.method, headers: { ...forwardHeaders(incoming.headers), host: url.host }, agent: false,
 				}, (result) => {
-					response.writeHead(result.statusCode ?? 502, forwardHeaders(result.headers));
+					try {
+						response.writeHead(result.statusCode ?? 502, forwardHeaders(result.headers));
+					} catch {
+						result.destroy();
+						response.writeHead(502).end();
+						return;
+					}
 					result.on("error", () => response.destroy());
 					result.pipe(response);
 				});
