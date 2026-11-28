@@ -130,8 +130,11 @@ export async function demoProxySwitches(): Promise<string[]> {
 				const remote = connect(upstream);
 				remote.unref();
 				remote.setTimeout(30_000, () => remote.destroy());
-				remote.on("error", () => client.destroy());
-				remote.once("close", () => client.destroy());
+				const abortClient = () => {
+					if (!remote.readableEnded) client.destroy();
+				};
+				remote.on("error", abortClient);
+				remote.once("close", abortClient);
 				client.once("close", () => remote.destroy());
 				remote.once("connect", () => {
 					client.write("HTTP/1.1 200 Connection Established\r\n\r\n");

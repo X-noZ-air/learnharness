@@ -33,6 +33,16 @@ sudo aa-status | grep learnharness-electron
 
 The profile is loaded at boot with the others. It needs no restart of `werft-learnharness`, and it covers every future release under the same path.
 
+## Before switching releases
+
+On the Werft, run this from the root of the newly unpacked, verified release:
+
+```sh
+ldd ./node_modules/electron/dist/electron
+```
+
+If the command fails or lists any library as `not found`, resolve the missing host dependencies and rerun the check before switching.
+
 ## Check
 
 After rollout, create a demo in a session. If verification fails, run `journalctl --user -u werft-learnharness -n 100` and look for `Browser helper startup failed`. The journal records the startup error and, when available, the exit code or signal and the end of stderr. The demo displays a generic verification failure.
