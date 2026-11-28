@@ -4,9 +4,10 @@ The fork's [Werft release workflow](../.github/workflows/werft-release.yml)
 defines the Ubuntu runner and pins the Node version for the Linux x64 browser
 server. Each release records its exact Node version and module ABI in
 `release-metadata.json`. The workflow runs typechecking, tests and lint on Linux
-x64 and boots the extracted release with Node and a throwaway profile before
-publishing. It also checks the archived native PDF and SVG renderers, the core
-plugins, and a browser session backed by a synthetic loopback model.
+x64. Before publication, the standalone smoke initializes the provider runtime
+offline from the extracted archive, then boots the extracted server with Node
+and a throwaway profile. It checks the archived native PDF and SVG renderers,
+the core plugins, and a browser session backed by a synthetic loopback model.
 
 Fork changes first shipped in this workflow are recorded in the Git log. The
 release workflow, verifier and source offer were added on 2026-11-26.
@@ -71,8 +72,9 @@ HOSTNAME=127.0.0.1 PORT=3000 \
 ## Source and rebuilding
 
 Open the sessions sidebar and select **Source code of this version** for a
-free download of the exact fork commit running in the browser. The
-`learnharness-source.tar.gz` asset on the versioned release page archives the
+free download of the exact fork commit running in the browser. This GitHub
+commit archive requires no sign-in. The release checksums also cover
+`learnharness-source.tar.gz` on the versioned release page. It archives the
 same commit, including the core-plugin projects, local adaptations, build and
 installation scripts, lockfiles, and upstream licence and notice files.
 

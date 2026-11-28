@@ -26,8 +26,7 @@ a focused editor that owns Escape, a menu above a dialog, or a child dialog abov
 - A surface that refuses dismissal still consumes Escape.
 - Explicit editor cancellation, including source/folder/session renaming, retains its
   own semantics. There is no generic search-clear-first rule: model/provider/font/language
-  menus close. Sessions search keeps its query when Escape leaves the inline search
-  field or dismisses the drawer.
+  menus close. See the [sessions search bindings](keyboard.md#search-and-menus).
 
 ### Passive tooltips
 
@@ -46,7 +45,7 @@ Explicit application bindings still apply within their eligible scope:
 
 Modal focus scopes do not add boundary looping. Covered fields and thinking controls
 cannot receive these actions. Native-default prevention does not suppress target handlers.
-The sessions drawer handles Tab and Shift+Tab to move through its own controls.
+See the [sessions drawer bindings](keyboard.md#focus-and-esc) for its local traversal.
 
 ### Settings fields: Escape retains and commits
 

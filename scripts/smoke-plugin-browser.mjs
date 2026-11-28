@@ -1070,6 +1070,19 @@ export async function verifyPluginBrowser(url, options = {}) {
 			evidence.admission.push({ label, ...snapshot });
 			return snapshot;
 		};
+		const selectNativeNumber = async selector => {
+			await page.focus(selector);
+			// Headless synthetic Mod+A is unreliable in native number editors.
+			// Use Chromium's editing command so typing replaces the entire value.
+			const session = await page.createCDPSession();
+			try {
+				const event = { key: "a", code: "KeyA", modifiers: modifier === "Meta" ? 4 : 2 };
+				await session.send("Input.dispatchKeyEvent", { ...event, type: "keyDown", commands: ["selectAll"] });
+				await session.send("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
+			} finally {
+				await session.detach();
+			}
+		};
 		const setConcurrency = async value => {
 			// Exercise the main-header gear deep-link, then the real Agent tab.
 			await page.locator('main button[aria-label="Plugin settings"]').click();
@@ -1077,7 +1090,8 @@ export async function verifyPluginBrowser(url, options = {}) {
 			await page.locator('[data-testid="settings-nav-agent"]').click();
 			await page.waitForSelector(CONCURRENCY_INPUT, { visible: true });
 			const saved = page.waitForResponse(response => new URL(response.url()).pathname === "/api/settings/agent" && response.request().method() === "PUT");
-			await page.locator(CONCURRENCY_INPUT).fill(String(value));
+			await selectNativeNumber(CONCURRENCY_INPUT);
+			await page.keyboard.type(String(value));
 			await page.keyboard.press("Enter");
 			const response = await saved;
 			assert.equal(response.status(), 200, "Agent UI concurrency write must succeed");
@@ -1129,16 +1143,6 @@ export async function verifyPluginBrowser(url, options = {}) {
 			return response.json();
 		});
 		const cdp = await page.createCDPSession();
-		const selectNativeNumber = async selector => {
-			await page.focus(selector);
-			// Headless synthetic Mod+A does not invoke macOS's native editing
-			// command reliably for number inputs (also reproduced without React).
-			// Dispatch Chromium's native selectAll command, never assign .value
-			// or replace the number input/native incomplete-token buffer.
-			const event = { key: "a", code: "KeyA", modifiers: modifier === "Meta" ? 4 : 2 };
-			await cdp.send("Input.dispatchKeyEvent", { ...event, type: "keyDown", commands: ["selectAll"] });
-			await cdp.send("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
-		};
 		const numberSnapshot = async selector => {
 			const state = await page.$eval(selector, input => ({ value: input.value, badInput: input.validity.badInput,
 				focused: document.activeElement === input, type: input.type, min: input.getAttribute("min"), max: input.getAttribute("max"), step: input.getAttribute("step"),
@@ -1861,6 +1865,8 @@ async function verifySessionExtensions({ page, evidence, admissionCall: call, op
 	assert.equal(await parent.evaluate(input => input.isConnected && input.value === "Parent DOM draft survives nested coverage" && !!input.closest("[inert]")), true);
 	await chord(","); await page.waitForSelector('[data-testid="settings-dialog"]', { visible: true });
 	assert.equal(await page.$eval('[data-testid="settings-dialog"]', dialog => { const b = dialog.getBoundingClientRect(); return dialog.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }), true, "Global Settings must paint above surfaces");
+	// Wait for Providers to finish loading before Escape unmounts its settings read.
+	await page.waitForSelector('[data-testid="toggle-claude-code"]:not(:disabled)', { visible: true });
 	await page.keyboard.press("Escape"); await page.waitForSelector('[data-testid="settings-dialog"]', { hidden: true });
 	assert.equal(await page.$$eval(nativeSurface, nodes => nodes.length), 2, "Settings Escape must not close either surface");
 	await page.keyboard.press("Escape"); await page.waitForSelector('[data-smoke-session-surface="1"]', { hidden: true });
