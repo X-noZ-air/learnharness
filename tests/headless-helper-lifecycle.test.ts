@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { setImmediate } from "node:timers/promises";
 import { it, mock } from "node:test";
 import puppeteer, { type Browser } from "puppeteer-core";
+import { createDemoBuilderTools } from "../src/agent/subagents/demo-builder.ts";
 import { realHeadless } from "../src/agent/subagents/headless.ts";
 
 function deferred() {
@@ -13,9 +14,50 @@ function deferred() {
 	return { promise, resolve };
 }
 
+function mockElectronVersion() {
+	const descriptor = Object.getOwnPropertyDescriptor(process.versions, "electron");
+	Object.defineProperty(process.versions, "electron", { configurable: true, value: "fixture" });
+	return () => {
+		if (descriptor) Object.defineProperty(process.versions, "electron", descriptor);
+		else Reflect.deleteProperty(process.versions, "electron");
+	};
+}
+
+it("logs browser startup details without exposing them through run_demo", async () => {
+	const helperPath = "/private/fixture/electron";
+	const stderr = "private helper stderr";
+	const restoreVersion = mockElectronVersion();
+	const proc = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+	mock.method(childProcess, "spawn", () => {
+		queueMicrotask(() => {
+			proc.stderr.emit("data", Buffer.from(stderr));
+			proc.emit("error", new Error(`spawn ${helperPath} EACCES`));
+		});
+		return proc;
+	});
+	syncBuiltinESMExports();
+	mock.method(puppeteer, "launch", async () => { throw new Error("Chrome launch failed"); });
+	const log = mock.method(console, "error", () => {});
+	try {
+		const tools = createDemoBuilderTools({ html: "<p>demo</p>", testedHtml: null, lastResult: null }, realHeadless);
+		const result = await tools.run_demo!.execute("run", {});
+		const output = JSON.stringify(result);
+		assert.doesNotMatch(output, /private|EACCES|Chrome launch failed/);
+		assert.match(output, /HEADLESS ERROR/);
+		const diagnostics = log.mock.calls.map(call => call.arguments.map(String).join(" ")).join("\n");
+		assert.ok(diagnostics.includes(helperPath), diagnostics);
+		assert.ok(diagnostics.includes(stderr), diagnostics);
+	} finally {
+		restoreVersion();
+		mock.restoreAll();
+		syncBuiltinESMExports();
+	}
+});
+
 /** Production entry point, with only process/CDP transport mocked. No process,
  * browser, DNS lookup or socket is actually opened by this fixture. */
 function lifecycleFixture() {
+	const restoreVersion = mockElectronVersion();
 	const killed: number[] = [];
 	const spawned = deferred(), heldLoad = deferred(), releaseLoad = deferred();
 	let pauseHandshake = false, connections = 0;
@@ -75,6 +117,7 @@ function lifecycleFixture() {
 			// Mark mocks dead before restoring spawn: the next test must not reuse
 			// this fixture's module-global helper, or start a real process.
 			for (const helper of helpers) { helper.owner.alive = false; helper.proc.exitCode = 0; }
+			restoreVersion();
 			mock.restoreAll(); syncBuiltinESMExports();
 		},
 	};

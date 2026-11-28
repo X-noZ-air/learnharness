@@ -125,15 +125,13 @@ export function createDemoBuilderTools(
 			parameters: runDemoInput,
 			execute: serverExecute("run_demo", runDemoInput, async ({ probe }) => {
 				if (!state.html) return "ERROR: nothing to run — call write_demo first.";
-				const reason = headless.unavailableReason();
-				if (reason) return `HEADLESS UNAVAILABLE: ${reason}`;
 				let result: DemoRunResult;
 				try {
 					result = await headless.runDemo(state.html, probe ? { probe } : undefined);
 				} catch (err) {
-					const msg = err instanceof Error ? err.message : String(err);
+					console.error("[demo] Headless verification failed", err);
 					onActivity?.("run_demo: browser error");
-					return `HEADLESS ERROR (retrying may help): ${msg}`;
+					return "HEADLESS ERROR: Could not verify the demo.";
 				}
 				state.testedHtml = state.html;
 				state.lastResult = result;
@@ -239,8 +237,8 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 		try {
 			verify = await headless.runDemo(state.html);
 		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			return { title, html: "", tested: true, notes: `FAILED: final verification crashed — ${msg}` };
+			console.error("[demo] Final headless verification failed", err);
+			return { title, html: "", tested: true, notes: "FAILED: Could not verify the demo." };
 		}
 		state.lastResult = verify;
 		if (!verify.ok) {

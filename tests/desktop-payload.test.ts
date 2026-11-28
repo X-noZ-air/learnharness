@@ -2,9 +2,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import { getConfig } from "app-builder-lib/out/util/config/config.js";
 import { createPluginHost } from "../src/server/plugin-host.ts";
 import { createPluginSmokeFixture } from "../scripts/smoke-plugin-runtime.mjs";
 import { seedAuthoringReferenceFixture } from "./helpers/plugin-authoring-fixture.ts";
@@ -35,7 +37,8 @@ function withPayload(test: (fixture: {
 		write("scripts/maintenance.mjs", fs.readFileSync(new URL("../scripts/maintenance.mjs", import.meta.url), "utf8"));
 		write("scripts/build-plugin-authoring.mjs", fs.readFileSync(new URL("../scripts/build-plugin-authoring.mjs", import.meta.url), "utf8"));
 		write("scripts/install-plugin-local.mjs", fs.readFileSync(new URL("../scripts/install-plugin-local.mjs", import.meta.url), "utf8"));
-		write("package.json", JSON.stringify({ version: "0.4.1" }));
+		write("package.json", JSON.stringify({ version: "0.4.1", main: "electron/main.cjs" }));
+		fs.cpSync(new URL("../electron", import.meta.url), path.join(root, "electron"), { recursive: true });
 		write("LICENSE", "AGPL-3.0-only fixture");
 		// The downloaded Electron runtime (what `npm ci` leaves in a checkout).
 		write(path.join("node_modules", "electron", "package.json"), JSON.stringify({ name: "electron" }));
@@ -65,6 +68,7 @@ function withPayload(test: (fixture: {
 		}
 		for (const file of ["SKILL.md", "README.md"]) write(`skills/learnharness-plugins/${file}`, fs.readFileSync(new URL(`../skills/learnharness-plugins/${file}`, import.meta.url), "utf8"));
 		write(path.join(STANDALONE, "server.js"));
+		write(path.join(STANDALONE, "package.json"), JSON.stringify({ type: "commonjs" }));
 		write(path.join(".next", "static", "runtime.js"));
 		write(path.join("public", "asset.txt"));
 		write(path.join(STANDALONE, PROMPT));
@@ -138,6 +142,10 @@ describe("desktop standalone payload", () => {
 			assert.equal(fs.readFileSync(path.join(shipped, "path.txt"), "utf8"), "electron");
 			assert.equal(fs.readFileSync(path.join(shipped, "dist", "electron"), "utf8"), "runtime-binary");
 			assert.equal(fs.existsSync(path.join(shipped, "index.js")), false, "the runtime-downloading package code is not shipped");
+			const payload = path.join(root, STANDALONE);
+			assert.equal(createRequire(import.meta.url).resolve(payload), path.join(payload, "electron", "main.cjs"));
+			assert.equal(JSON.parse(fs.readFileSync(path.join(payload, "package.json"), "utf8")).type, "commonjs");
+			assert.deepEqual(fs.readdirSync(path.join(payload, "electron")).sort(), fs.readdirSync(path.join(root, "electron")).sort());
 			assert.ok(fs.existsSync(path.join(root, "dist", "old.app", "nested.dmg")));
 			assert.ok(fs.existsSync(path.join(root, "node_modules", "electron", "dist", "electron.exe")));
 			for (const file of runtime) assert.ok(fs.existsSync(path.join(root, STANDALONE, file)), file);
@@ -159,9 +167,24 @@ describe("desktop standalone payload", () => {
 		});
 	});
 
-	it("keeps the Electron runtime out of the packaged desktop app", () => {
-		const config = fs.readFileSync(new URL("../electron-builder.yml", import.meta.url), "utf8");
-		assert.match(config, /- "!standalone\/node_modules\/electron\/\*\*"/);
+	it("refuses to build a payload without the browser helper app", () => {
+		for (const file of ["electron/main.cjs", "electron/browser-service-readiness.cjs"]) {
+			withPayload(({ root, run }) => {
+				fs.rmSync(path.join(root, file));
+				const result = run();
+				assert.equal(result.status, 1);
+				assert.ok(String(result.stderr).includes(path.normalize(file)), String(result.stderr));
+			});
+		}
+	});
+
+	it("keeps the Electron runtime out of the packaged desktop app", async () => {
+		const config = await getConfig(path.resolve(import.meta.dirname, ".."), "electron-builder.yml", null);
+		const resources = config.extraResources;
+		assert.ok(Array.isArray(resources));
+		const server = resources.find(entry => typeof entry !== "string" && entry.from === ".next" && entry.to === "server");
+		assert.ok(server && typeof server !== "string" && Array.isArray(server.filter));
+		assert.ok(server.filter.includes("!standalone/node_modules/electron/**"));
 	});
 
 	it("ships complete authoring docs with self-contained relative links and heading anchors", () => {

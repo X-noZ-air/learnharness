@@ -119,6 +119,31 @@ for (const extra of ["plugins", "dist"]) {
 		console.error("             Demos need the browser helper. Run `npm ci` without --ignore-scripts, or `node node_modules/electron/install.js`.");
 		process.exit(1);
 	}
+	try {
+		const appManifest = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+		if (appManifest.main !== "electron/main.cjs") throw new Error("package.json main must be electron/main.cjs");
+		for (const module of [
+			"main.cjs", "appearance-chrome.cjs", "attachment-picker.cjs", "browser-service-readiness.cjs",
+			"chatgpt-ipc.cjs", "chatgpt.cjs", "desktop-api.cjs", "subscription-ipc.cjs",
+			"subscription-store.cjs", "subscriptions.cjs", "web-subscription-browser.cjs",
+		]) {
+			const entry = path.join("electron", module);
+			if (!fs.statSync(path.join(ROOT, entry), { throwIfNoEntry: false })?.isFile()) {
+				throw new Error(`Missing ${entry}`);
+			}
+		}
+		const manifestPath = path.join(STANDALONE, "package.json");
+		const manifest = exists(manifestPath)
+			? JSON.parse(fs.readFileSync(manifestPath, "utf8"))
+			: { type: appManifest.type };
+		const appDir = path.join(STANDALONE, "electron");
+		fs.rmSync(appDir, { recursive: true, force: true });
+		copyTree(path.join(ROOT, "electron"), appDir);
+		fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, main: appManifest.main }, null, 2) + "\n");
+	} catch (error) {
+		console.error("[build-server] REFUSING: browser helper app is missing or incomplete.", error);
+		process.exit(1);
+	}
 	fs.rmSync(to, { recursive: true, force: true });
 	fs.mkdirSync(to, { recursive: true });
 	for (const entry of ["package.json", "path.txt", "LICENSE", "dist"]) {
