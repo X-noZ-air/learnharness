@@ -56,17 +56,20 @@ export interface ChatRecord {
 /** The chat record format this build writes and understands. */
 export const CURRENT_CHAT_VERSION = 2;
 
-/** Per-session model and thinking choices for native conversation agents.
- * Each absent field falls back independently to the strong model slot; no
- * configured model means conversation work is unavailable. Choices resolve
- * when composing a turn, not midway through an active request. Background
- * worker roles use their own model resolution. */
+/** Per-session model choices for native conversation agents.
+ * Model and thinking fall back independently to the strong slot. Conversation
+ * work requires a resolved model. Choices resolve when composing a turn and
+ * stay fixed during that request. Background worker roles resolve separately. */
 export interface ChatSettings {
 	/** Explicit provider-qualified model coordinates from the host catalog. */
 	model?: { provider: string; id: string };
 	/** pi thinking level — must be in the chosen model's supported list
 	 *  (getSupportedThinkingLevels; enforced by the settings route). */
 	thinkingLevel?: ThinkingLevel;
+	/** Opt in to the priority tier for supported foreground ChatGPT replies in
+	 * the main conversation. An absent preference reads as off even when the
+	 * session inherits its model from Strong. */
+	fastMode?: boolean;
 }
 
 
@@ -308,7 +311,7 @@ export interface ChatSummary {
 	pendingQuestion: boolean;
 	/** A practice problem is posed but not concluded. False on teaching sessions. */
 	pendingProblem: boolean;
-	/** Saved per-session model/thinking choices included in the list payload. */
+	/** Saved session settings included in the list payload. */
 	settings?: ChatSettings;
 }
 
