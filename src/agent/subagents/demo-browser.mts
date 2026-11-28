@@ -1,6 +1,8 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { CDPEvents, CDPSession } from "puppeteer-core";
 import { demoProxySwitches, isPublicDemoTarget } from "./demo-proxy.mts";
 
 export interface DemoRunResult {
@@ -268,14 +270,23 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 
 	// Chrome fallback: per-job launch, close on the way out (old semantics).
 	let browser: import("puppeteer-core").Browser | undefined;
+	let profile: string | undefined;
 	try {
 		let page: import("puppeteer-core").Page;
 		try {
 			const puppeteer = (await import("puppeteer-core")).default;
 			const executablePath = resolveChromeExecutablePath();
+			// Chrome reads the WebRTC policy from its profile preferences.
+			profile = await fs.promises.mkdtemp(path.join(os.tmpdir(), "lh-demo-chrome-"));
+			const defaultProfile = path.join(profile, "Default");
+			await fs.promises.mkdir(defaultProfile);
+			await fs.promises.writeFile(path.join(defaultProfile, "Preferences"), JSON.stringify({
+				webrtc: { ip_handling_policy: "disable_non_proxied_udp" },
+			}));
 			browser = await puppeteer.launch({
 				headless: true,
 				pipe: true,
+				userDataDir: profile,
 				...(executablePath ? { executablePath } : { channel: "chrome" as const }),
 				args: ["--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage", ...await demoProxySwitches()],
 			});
@@ -287,6 +298,7 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 		return await fn(page);
 	} finally {
 		await browser?.close().catch(() => {});
+		if (profile) await fs.promises.rm(profile, { recursive: true, force: true, maxRetries: 3 });
 	}
 }
 
@@ -375,6 +387,22 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 	};
 	const onError = (err: unknown) => pageErrors.push(err instanceof Error ? err.message : String(err));
 	const onFailed = (req: import("puppeteer-core").HTTPRequest) => failedRequests.push(`${req.url()} (${req.failure()?.errorText ?? "failed"})`);
+	// Puppeteer's pageerror misses exceptions from out-of-process iframes.
+	// Observe their existing CDP sessions before the demo starts executing.
+	const client = page.mainFrame().client;
+	const frameSessions = new Set<CDPSession>();
+	const onFrameError = ({ exceptionDetails }: CDPEvents["Runtime.exceptionThrown"]) => {
+		pageErrors.push(exceptionDetails.exception?.description?.split("\n", 1)[0] ?? exceptionDetails.text);
+	};
+	const onFrameAttached = ({ sessionId, targetInfo }: CDPEvents["Target.attachedToTarget"]) => {
+		if (targetInfo.type !== "iframe") return;
+		const session = client.connection()?.session(sessionId);
+		if (!session) return;
+		frameSessions.add(session);
+		session.on("Runtime.exceptionThrown", onFrameError);
+		session.on("Target.attachedToTarget", onFrameAttached);
+	};
+	client.on("Target.attachedToTarget", onFrameAttached);
 	page.on("console", onConsole);
 	page.on("pageerror", onError);
 	page.on("requestfailed", onFailed);
@@ -399,6 +427,11 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 			await cleanup?.();
 		}
 	} finally {
+		client.off("Target.attachedToTarget", onFrameAttached);
+		for (const session of frameSessions) {
+			session.off("Runtime.exceptionThrown", onFrameError);
+			session.off("Target.attachedToTarget", onFrameAttached);
+		}
 		page.off("console", onConsole);
 		page.off("pageerror", onError);
 		page.off("requestfailed", onFailed);

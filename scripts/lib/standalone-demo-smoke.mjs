@@ -30,9 +30,10 @@ async function waitFor(read, child) {
 	throw new Error("Standalone demo smoke timed out or the server exited");
 }
 
-async function run(root, mode) {
+async function run(root, mode, { startupError = false } = {}) {
 	const model = "standalone-demo-fixture";
 	const home = process.env.HOME;
+	const scenario = startupError ? `${mode}-startup-error` : mode;
 	const dependencyHost = "203.0.113.42";
 	const apiClientAddress = "127.0.0.2";
 	const apiAgent = new Agent({ localAddress: apiClientAddress });
@@ -125,7 +126,10 @@ async function run(root, mode) {
 				socket.onopen = () => { clearTimeout(timeout); socket.close(); resolve(true); };
 			});
 		</script><p>Standalone fixture</p>`;
-		steps = [
+		steps = startupError ? [
+			// The builder finishes after writing, leaving verification to the job.
+			["write_demo", { html: '<script>throw new Error("fixture startup error");</script>' }],
+		] : [
 			["write_demo", { html: `<script>
 				window.networkChecks = (async () => {
 					const socketCheck = new Promise((resolve, reject) => {
@@ -192,7 +196,7 @@ async function run(root, mode) {
 			cwd: root, detached: true, stdio: ["ignore", "pipe", "pipe"],
 			env: {
 				...process.env, PORT: String(port), HOSTNAME: "127.0.0.1",
-				LH_DATA_DIR: path.join(home, `data-${mode}`), LH_AUTH_FILE: path.join(home, `auth-${mode}.json`),
+				LH_DATA_DIR: path.join(home, `data-${scenario}`), LH_AUTH_FILE: path.join(home, `auth-${scenario}.json`),
 				LH_DESKTOP_SERVER: "0", NEXT_TELEMETRY_DISABLED: "1",
 			},
 		});
@@ -227,6 +231,14 @@ async function run(root, mode) {
 			const { data } = await api(`/api/jobs?chatId=${encodeURIComponent(id)}`);
 			return data.jobs.find(job => job.kind === "demo" && job.status !== "running");
 		}, app);
+		assert.ok(log.includes(`demo-smoke-browser:${mode}`), "expected browser did not launch");
+		if (startupError) {
+			assert.equal(job.status, "error", JSON.stringify(job));
+			assert.equal(job.result?.html, "");
+			assert.match(job.error ?? "", /fixture startup error/);
+			console.log(`[smoke-demo-runtime] startup error withheld the demo via ${mode}`);
+			return;
+		}
 		assert.equal(job.status, "done", JSON.stringify(job));
 		assert.equal(job.result?.tested, true);
 		assert.equal(job.result?.html, goodHtml);
@@ -235,10 +247,9 @@ async function run(root, mode) {
 		assert.ok(log.includes("demo-smoke-app-listener"), "TCP observer must see the fixture's API client");
 		assert.equal(existsSync(unexpectedConnection), false, "the app listener received an unexpected TCP connection");
 		assert.equal(udpHits, 0, "private WebRTC target received a datagram");
-		assert.ok(log.includes(`demo-smoke-browser:${mode}`), "expected browser did not launch");
 		console.log(`[smoke-demo-runtime] isolated demo job passed via ${mode}; permitted HTTP loaded and WebSocket tunneled, private TCP and UDP blocked`);
 	} catch (error) {
-		throw new Error(`Standalone demo smoke (${mode}) failed:\n${log}`, { cause: error });
+		throw new Error(`Standalone demo smoke (${scenario}) failed:\n${log}`, { cause: error });
 	} finally {
 		try { if (app?.pid) await stopOwnedSmokeServer(app); }
 		finally {
@@ -252,6 +263,7 @@ export async function standaloneDemoSmoke(root) {
 	assert.equal(process.versions.electron, undefined);
 	assert.equal(process.env.DISPLAY, undefined);
 	assert.equal(process.env.WAYLAND_DISPLAY, undefined);
+	await run(root, "electron", { startupError: true });
 	await run(root, "electron");
 	rmSync(path.join(root, "node_modules", "electron", "path.txt"));
 	await run(root, "chrome");

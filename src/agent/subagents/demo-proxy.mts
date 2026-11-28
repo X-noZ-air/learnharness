@@ -160,7 +160,6 @@ export async function demoProxySwitches(): Promise<string[]> {
 	return [
 		`--proxy-server=http://127.0.0.1:${await proxyPort}`,
 		"--proxy-bypass-list=<-loopback>",
-		"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
 		"--disable-quic",
 	];
 }
