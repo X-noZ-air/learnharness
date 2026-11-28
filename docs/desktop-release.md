@@ -20,7 +20,7 @@ The custom app bar remains on all platforms. macOS has left traffic lights/syste
 
 Build **on each target OS**. Next traces native binaries for its build machine; a macOS standalone tree is not a Windows/Linux payload.
 
-1. `npm ci`
+1. `npm ci`, then `node node_modules/electron/install.js` to download the pinned Electron runtime.
 2. Run native renderer/browser-service tests in Electron's Node:
    ```sh
    ELECTRON_RUN_AS_NODE=1 NODE_ENV=test npx electron --import tsx --test tests/pdf-native-render.test.ts tests/pdf-ops.test.ts tests/svg-native-render.test.ts tests/browser-service.test.ts
@@ -28,11 +28,13 @@ Build **on each target OS**. Next traces native binaries for its build machine; 
    This environment-prefix syntax is for a POSIX shell; CI uses Bash on every OS.
 3. `npm run build`
 4. `node scripts/smoke-provider-runtime.mjs` — check the **fresh trace before curation**, including native provider initialization and fixture payloads, not real sign-in/generation.
-5. `node node_modules/electron/install.js`, then `node scripts/build-server.mjs` to assemble the standalone with the Electron runtime and validate the packaged assets.
+5. `node scripts/build-server.mjs` to assemble the standalone and validate the packaged assets.
 6. `node scripts/smoke-server.mjs --electron` — check renderer/demo dependencies, providers, gzip backpressure, and isolated standalone HTTP boot under Electron's Node.
 7. Package with Electron Builder using the appropriate local/release policy below.
 
 The shell/updater ships in `app.asar`; the server/native renderers ship unpacked as `extraResources`. Pi/PDF/canvas/resvg/Photon dynamic assets are explicitly traced in [`next.config.ts`](../next.config.ts). Keep trace exclusions narrow: broad `dist/**` or `data/**` patterns can remove dependency assets. Curation guards are not a substitute for inspecting a changed payload.
+
+The desktop resource filter in [`electron-builder.yml`](../electron-builder.yml) excludes the staged standalone copies of the Electron runtime and helper shell. The packaged app supplies both.
 
 The release workflow also checks providers from the **packaged** payload under host Node and packaged Electron, then exercises the demo helper using the app's Electron (Xvfb on Linux). HTTP boot or catalog output alone does not test these lazy paths.
 

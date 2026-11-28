@@ -87,7 +87,9 @@ function lifecycleFixture() {
 			stdout: new EventEmitter(), stderr: new EventEmitter(),
 			kill: () => { killed.push(id); owner.alive = false; proc.exitCode = 0; return true; },
 		});
+		const client = new EventEmitter();
 		const page = Object.assign(new EventEmitter(), {
+			mainFrame: () => ({ client }),
 			target: () => ({ type: () => "page" }), url: () => "about:blank",
 			$: async () => ({ contentFrame: async () => ({}), dispose: async () => {} }),
 			setRequestInterception: async (enabled: boolean) => { guarded = enabled; },

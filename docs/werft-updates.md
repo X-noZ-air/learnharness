@@ -111,4 +111,4 @@ the temporary ruleset, test branches, and test state refs.
 
 ## Host setup for demos
 
-Demos need a browser helper that the standalone ships. The host must allow its sandbox once: see [Demo browser helper on the Werft](werft-demo-helper.md).
+See the [demo helper host checks](werft-demo-helper.md) before switching releases.

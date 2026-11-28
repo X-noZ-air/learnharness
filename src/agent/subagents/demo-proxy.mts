@@ -163,4 +163,3 @@ export async function demoProxySwitches(): Promise<string[]> {
 		"--disable-quic",
 	];
 }
-

@@ -1,6 +1,6 @@
 # Demo browser helper on the Werft
 
-Demos run model-written JavaScript, so LearnHarness tests each demo in a browser before delivery. Figures and PDFs never need one: they render natively. A server on plain Node, like the Werft standalone, has no Electron process to act as the browser, so the standalone ships Electron's runtime in `node_modules/electron` and starts it as a hidden, headless helper. The helper keeps Chromium's process sandbox on, and nothing in the product turns it off.
+The Werft standalone starts the Electron runtime bundled in `node_modules/electron` as a hidden, headless demo helper. See [rendering and demo verification](architecture.md#background-work) for the runtime paths and isolation boundaries.
 
 ## Why the host needs a profile
 
