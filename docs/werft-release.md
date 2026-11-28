@@ -9,6 +9,13 @@ offline from the extracted archive, then boots the extracted server with Node
 and a throwaway profile. It checks the archived native PDF and SVG renderers,
 the core plugins, and a browser session backed by a synthetic loopback model.
 
+[Werft candidate CI](../.github/workflows/ci.yml) separately starts the built
+standalone with Node and submits real demo jobs with a fixture provider. It
+exercises the bundled Electron helper and the system Chrome fallback, checking
+allowed HTTP and WebSocket dependencies and blocked private TCP and UDP traffic.
+It also checks that the verifier withholds a demo when its script throws during
+startup in Electron.
+
 Fork changes first shipped in this workflow are recorded in the Git log. The
 release workflow, verifier and source offer were added on 2026-11-26.
 
@@ -59,9 +66,10 @@ python3 /trusted/scripts/verify_werft_release.py \
 On success, the command prints signed release metadata as JSON. The
 `packed_bytes` and `unpacked_bytes` fields describe the compressed runtime
 archive and the sum of its regular file sizes. `glibc_version` records the
-build runner's runtime libc. Start `server.js` with the verified Node binary and
-restrict the listener to a trusted network or loopback. Keep the profile and auth
-paths outside the unpacked tree and reuse them when switching release directories.
+build runner's runtime libc. Follow the [demo helper runbook](werft-demo-helper.md)
+before switching releases. Start `server.js` with the verified Node binary and
+restrict the listener to a trusted network or loopback. Keep the profile and
+auth paths outside the unpacked tree and reuse them when switching release directories.
 
 ```sh
 HOSTNAME=127.0.0.1 PORT=3000 \
@@ -91,6 +99,7 @@ Linux C runtime from their respective distributions.
 npm ci
 npm run plugins:setup
 NEXT_PUBLIC_LH_SOURCE_OFFER="$expected_fork_sha" npm run build
+node node_modules/electron/install.js
 node scripts/build-server.mjs
 node scripts/smoke-server.mjs --isolated
 ```

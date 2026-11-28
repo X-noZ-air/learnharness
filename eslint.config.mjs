@@ -24,7 +24,7 @@ export default defineConfig([
 // import law (same rationale as scripts/).
 	globalIgnores([".next/**", "node_modules/**", "data/**", "next-env.d.ts", "scripts/**", "electron/**", "dist/**"]),
 	{
-		files: ["**/*.{js,mjs,ts,tsx}"],
+		files: ["**/*.{js,mjs,mts,ts,tsx}"],
 		languageOptions: {
 			parser: tsParser,
 			parserOptions: { ecmaVersion: "latest", sourceType: "module" },

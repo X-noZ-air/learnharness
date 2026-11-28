@@ -5,10 +5,46 @@
  * they run. The helper's page is reused, so the filter must come off again.
  */
 import assert from "node:assert/strict";
+import http from "node:http";
+import { hostname } from "node:os";
 import { describe, it } from "node:test";
 import { isIsolatedPageRequestAllowed, loadIsolatedPage } from "../src/agent/subagents/headless.ts";
+import { demoProxySwitches } from "../src/agent/subagents/demo-proxy.mts";
 
 type RequestHandler = (request: unknown) => void;
+
+it("the browser proxy refuses HTTP and WebSocket tunnels to a loopback listener", async () => {
+	const switchValue = (await demoProxySwitches()).find(arg => arg.startsWith("--proxy-server="));
+	assert.ok(switchValue);
+	const proxy = new URL(switchValue.slice("--proxy-server=".length));
+	let hits = 0;
+	const fixture = http.createServer((_request, response) => { hits++; response.end(); });
+	fixture.on("connection", () => { hits++; });
+	try {
+		await new Promise<void>((resolve, reject) => fixture.once("error", reject).listen(0, "127.0.0.1", resolve));
+		const address = fixture.address();
+		assert.ok(address && typeof address !== "string");
+		const target = `127.0.0.1:${address.port}`;
+		const httpStatus = await new Promise<number | undefined>((resolve, reject) => {
+			const req = http.get({ hostname: proxy.hostname, port: proxy.port, path: `http://${target}/fixture` }, response => {
+				response.resume();
+				resolve(response.statusCode);
+			});
+			req.on("error", reject);
+		});
+		const tunnelStatus = await new Promise<number | undefined>((resolve, reject) => {
+			const req = http.request({ hostname: proxy.hostname, port: proxy.port, method: "CONNECT", path: target });
+			req.on("connect", (response, socket) => { socket.destroy(); resolve(response.statusCode); });
+			req.on("error", reject);
+			req.end();
+		});
+		assert.equal(httpStatus, 403);
+		assert.equal(tunnelStatus, 403);
+		assert.equal(hits, 0);
+	} finally {
+		await new Promise<void>(resolve => fixture.close(() => resolve()));
+	}
+});
 
 function fakePage(opts: { url?: string; setContentError?: Error; resetError?: Error } = {}) {
 	const calls: string[] = [];
@@ -26,6 +62,7 @@ function fakePage(opts: { url?: string; setContentError?: Error; resetError?: Er
 			calls.push(`setContent ${html} ${options.waitUntil}`);
 			if (opts.setContentError) throw opts.setContentError;
 		},
+		$: async () => ({ contentFrame: async () => ({}), dispose: async () => {} }),
 		setRequestInterception: async (on: boolean) => {
 			calls.push(`interception ${on}`);
 		},
@@ -80,22 +117,47 @@ describe("isolated page request filter", () => {
 			assert.equal(isIsolatedPageRequestAllowed(url), false, url);
 		}
 	});
+
+	it("rejects private addresses and app hosts while allowing a public host on the app port", () => {
+		const originalHosts = process.env.LH_ALLOWED_HOSTS;
+		const originalPort = process.env.PORT;
+		process.env.LH_ALLOWED_HOSTS = "learning.example";
+		process.env.PORT = "49321";
+		try {
+			for (const host of [
+				"LOCALHOST.", "browser.localhost", "127.4.3.2", "2130706433", "0.0.0.0",
+				"10.1.2.3", "172.31.255.254", "192.168.1.1", "169.254.1.2",
+				"[::]", "[::1]", "[::ffff:127.3.2.1]", "[::ffff:a01:203]",
+				"[fd00::1]", "[fe81::1]", hostname(), "learning.example.",
+			]) {
+				assert.equal(isIsolatedPageRequestAllowed(`http://${host}/demo`), false, host);
+			}
+			assert.equal(isIsolatedPageRequestAllowed("https://example.com:49321/demo"), true);
+			assert.equal(isIsolatedPageRequestAllowed("https://example.com/demo"), true);
+		} finally {
+			if (originalHosts === undefined) delete process.env.LH_ALLOWED_HOSTS;
+			else process.env.LH_ALLOWED_HOSTS = originalHosts;
+			if (originalPort === undefined) delete process.env.PORT;
+			else process.env.PORT = originalPort;
+		}
+	});
 });
 
 describe("loadIsolatedPage", () => {
 	it("writes the markup into about:blank with the filter on, never navigating to a file", async () => {
 		const fake = fakePage();
-		const cleanup = await loadIsolatedPage(fake.page, "<p>demo</p>");
-		assert.deepEqual(fake.calls, ["on request", "interception true", "setContent <p>demo</p> load"]);
+		const { cleanup } = await loadIsolatedPage(fake.page, "<p>demo</p>");
+		assert.deepEqual(fake.calls.slice(0, 2), ["on request", "interception true"]);
 		assert.ok(!fake.calls.some((call) => call.includes("file:")));
 		assert.deepEqual(fake.request("https://cdn.example/lib.js"), ["continue"]);
 		assert.deepEqual(fake.request("file:///etc/passwd"), ["abort accessdenied"]);
+		assert.deepEqual(fake.request("http://127.0.0.1:43123/api/chats/fixture"), ["abort accessdenied"]);
 		await cleanup();
 	});
 
 	it("cleanup removes the filter so the reused helper page is left as it was", async () => {
 		const fake = fakePage();
-		const cleanup = await loadIsolatedPage(fake.page, "<p>demo</p>");
+		const { cleanup } = await loadIsolatedPage(fake.page, "<p>demo</p>");
 		fake.calls.length = 0;
 		await cleanup();
 		assert.deepEqual(fake.calls, ["goto about:blank", "interception false", "off request"]);
@@ -106,7 +168,7 @@ describe("loadIsolatedPage", () => {
 
 	it("moves off any other document first, since setContent keeps the current origin", async () => {
 		const fake = fakePage({ url: "file:///tmp/previous.html" });
-		const cleanup = await loadIsolatedPage(fake.page, "<p>demo</p>");
+		const { cleanup } = await loadIsolatedPage(fake.page, "<p>demo</p>");
 		assert.deepEqual(fake.calls.slice(0, 3), ["on request", "interception true", "goto about:blank"]);
 		assert.ok(fake.calls.indexOf("goto about:blank") < fake.calls.findIndex((call) => call.startsWith("setContent")));
 		await cleanup();
@@ -121,7 +183,7 @@ describe("loadIsolatedPage", () => {
 
 	it("keeps guarding if retirement fails rather than releasing a live document", async () => {
 		const fake = fakePage({ resetError: new Error("reset failed") });
-		const cleanup = await loadIsolatedPage(fake.page, "<p>demo</p>");
+		const { cleanup } = await loadIsolatedPage(fake.page, "<p>demo</p>");
 		await assert.rejects(cleanup(), /Could not retire/);
 		assert.equal(fake.handlers.size, 1);
 		assert.deepEqual(fake.request("file:///canary"), ["abort accessdenied"]);

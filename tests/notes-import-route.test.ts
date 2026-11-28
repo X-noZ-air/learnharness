@@ -19,14 +19,20 @@ function request(names: string[]) {
 	return new Request("http://localhost/api/graph/import", { method: "POST", body: form });
 }
 
-it("route keeps three-worker batching, request positions and mixed per-file outcomes/config details", async () => {
+it("route keeps three-worker batching, request positions and mixed per-file outcomes/config details", { timeout: 5_000 }, async () => {
 	let active = 0;
 	let peak = 0;
+	const threeWorkersActive = Promise.withResolvers<void>();
+	const nextFileStarted = Promise.withResolvers<void>();
 	const outcomeOf: Record<string, NotesImportError["outcome"]> = { "failed.md": "failed", "partial.md": "partial", "aborted.md": "aborted", "busy.md": "busy" };
 	extraction.importNotes = async ({ filePath }) => {
 		active++; peak = Math.max(peak, active);
 		try {
-			await new Promise((resolve) => setTimeout(resolve, filePath === "slow.md" ? 25 : 1));
+			if (active === 3) threeWorkersActive.resolve();
+			await threeWorkersActive.promise;
+			// A worker takes the fourth file only after recording an earlier result.
+			if (filePath === "failed.md") nextFileStarted.resolve();
+			if (filePath === "slow.md") await nextFileStarted.promise;
 			if (filePath === "models.md") throw new ModelsNotConfiguredError(["cheap"]);
 			if (filePath === "key.md") throw new ProviderKeyMissingError("openai", ["cheap"]);
 			if (filePath in outcomeOf) throw new NotesImportError(outcomeOf[filePath]!, { nodes: 2, chains: 1 }, `synthetic ${filePath}`);

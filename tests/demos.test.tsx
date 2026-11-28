@@ -808,10 +808,19 @@ describe("visual maker (fake model + fake headless)", () => {
 		assert.match(result.notes ?? "", /^FAILED: the maker never wrote an SVG/);
 	});
 
-	it("fails with a clear message when no Chrome is available", async () => {
-		const result = await runVisualMaker({ brief: "b" }, { engine: scriptedModel([{ text: "x" }]), headless: noChromeHeadless() });
-		assert.equal(result.svg, "");
-		assert.match(result.notes ?? "", /^FAILED: .*Chrome/);
+	it("draws figures on a server with no browser at all (figures render natively)", async () => {
+		// Regression: a stale browser gate failed every figure with "No render
+		// engine available" on servers without Chrome, although SVGs never
+		// touch a browser.
+		const headless = { ...fakeHeadless(), ...noChromeHeadless(), renderSvg: fakeHeadless().renderSvg };
+		const model = scriptedModel([
+			{ toolCalls: [{ toolCallId: "w1", toolName: "write_svg", input: { svg: SVG_1 } }] },
+			{ toolCalls: [{ toolCallId: "r1", toolName: "render_svg", input: {} }] },
+			{ text: "Drawn and checked." },
+		]);
+		const result = await runVisualMaker({ brief: "b" }, { engine: model, headless });
+		assert.equal(result.svg, SVG_1);
+		assert.equal(result.notes, "Drawn and checked.");
 	});
 });
 

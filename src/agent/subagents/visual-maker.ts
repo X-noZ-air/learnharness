@@ -208,10 +208,9 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	const pdf = input.pdf;
 	const maxIterations = opts.maxIterations;
 
-	const reason = headless.unavailableReason();
-	if (reason) {
-		return { svg: "", notes: `FAILED: ${reason}` };
-	}
+	// No browser gate: figures render natively (resvg), so they never depend on
+	// a demo browser. A gate here once failed every figure on servers without
+	// Chrome (the maker checked an engine it no longer used).
 
 	const tools = createVisualTools({ pdf: Boolean(pdf) });
 	const toolDeclarations = Object.values(tools);

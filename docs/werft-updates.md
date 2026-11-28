@@ -108,3 +108,7 @@ Replay uses a separate state branch, posts checks in the fork, and skips release
 dispatch. Re-run the same inputs to verify that no extra pull request is opened.
 After recording results, close any outstanding test pull requests and remove
 the temporary ruleset, test branches, and test state refs.
+
+## Host setup for demos
+
+See the [demo helper host checks](werft-demo-helper.md) before switching releases.

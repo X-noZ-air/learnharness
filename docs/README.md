@@ -19,6 +19,7 @@
 - [Server maintenance](server-maintenance.md) - local drain control and safe process replacement.
 - [Werft standalone releases](werft-release.md) - Linux server packaging, provenance, and rebuilding from source.
 - [Werft upstream updates](werft-updates.md) - fork integration and release handoff.
+- [Demo browser helper on the Werft](werft-demo-helper.md) - the host sandbox permission demos need.
 
 ## Teaching method
 
