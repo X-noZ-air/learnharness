@@ -102,6 +102,7 @@ extraResources:
       # The standalone carries Electron's runtime for plain-Node hosting; the
       # packaged server runs inside Electron and uses the app binary itself.
       - "!standalone/node_modules/electron/**"
+      - "!standalone/electron/**"
 mac:
   # The backend's --require runs before Next loads. Keep this resource
   # outside app.asar so early Node-mode loading needs no ASAR support.

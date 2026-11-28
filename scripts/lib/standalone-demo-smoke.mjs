@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { createServer as createTcpServer } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { Agent } from "undici";
 import { stopOwnedSmokeServer } from "./owned-smoke-lifetime.mjs";
 
 async function listen(server) {
@@ -33,10 +33,11 @@ async function run(root, mode) {
 	const model = "standalone-demo-fixture";
 	const home = process.env.HOME;
 	const dependencyHost = "203.0.113.42";
+	const apiClientAddress = "127.0.0.2";
+	const apiAgent = new Agent({ localAddress: apiClientAddress });
+	const unexpectedConnection = path.join(home, `demo-smoke-${mode}-app-tcp`);
 	let dependencyHits = 0;
-	let tcpHits = 0;
 	let udpHits = 0;
-	const tcp = createTcpServer(socket => { tcpHits++; socket.destroy(); });
 	const udp = createSocket("udp4");
 	let udpBound = false;
 	udp.on("message", () => { udpHits++; });
@@ -45,6 +46,7 @@ async function run(root, mode) {
 	let log = "";
 	let failure;
 	let builderTurn = 0;
+	let probeDispatched = false;
 	let dispatched = false;
 	let goodHtml;
 	let steps;
@@ -68,7 +70,13 @@ async function run(root, mode) {
 				if (builderTurn === 2) assert.match(lastResult, /fixture network checks executed/);
 				if (builderTurn === 4) assert.match(lastResult, /Probe result: 42/);
 				action = steps[builderTurn++];
+			} else if (functions.includes("probe_done")) {
+				if (!probeDispatched) {
+					probeDispatched = true;
+					action = ["probe_done", { assessment: { strands: [{ strand: "Fixture", assessment: "Synthetic assessment for the demo handoff." }] } }];
+				}
 			} else if (functions.includes("demo") && !dispatched) {
+				assert.ok(probeDispatched, "the teacher turn must follow the probe handoff");
 				dispatched = true;
 				action = ["demo", { title: "Standalone demo smoke", brief: "Verify the synthetic fixture." }];
 			}
@@ -92,7 +100,6 @@ async function run(root, mode) {
 		const port = await listen(probe);
 		await close(probe);
 		const origin = `http://127.0.0.1:${port}`;
-		const tcpPort = await listen(tcp);
 		udp.bind(0, "127.0.0.1");
 		await once(udp, "listening");
 		udpBound = true;
@@ -102,7 +109,7 @@ async function run(root, mode) {
 			["write_demo", { html: `<script>
 				window.networkChecks = (async () => {
 					const socketCheck = new Promise((resolve, reject) => {
-						const socket = new WebSocket("ws://127.0.0.1:${tcpPort}/fixture");
+						const socket = new WebSocket("ws://127.0.0.1:${port}/fixture");
 						const timeout = setTimeout(() => { socket.close(); reject(new Error("WebSocket timed out")); }, 3000);
 						socket.onerror = () => { clearTimeout(timeout); resolve("blocked"); };
 						socket.onopen = () => { clearTimeout(timeout); socket.close(); reject(new Error("WebSocket connected")); };
@@ -125,6 +132,17 @@ async function run(root, mode) {
 		const preload = path.join(home, "demo-smoke-preload.cjs");
 		writeFileSync(preload, `
 			const net = require("node:net");
+			const emit = net.Server.prototype.emit;
+			net.Server.prototype.emit = function (event, ...args) {
+				if (event === "connection" && args[0]?.localPort === ${port}) {
+					if (args[0].remoteAddress === ${JSON.stringify(apiClientAddress)}) {
+						console.log("demo-smoke-app-listener observed the fixture API client");
+					} else {
+						require("node:fs").appendFileSync(${JSON.stringify(unexpectedConnection)}, "TCP connection\\n");
+					}
+				}
+				return emit.call(this, event, ...args);
+			};
 			const connect = net.Socket.prototype.connect;
 			net.Socket.prototype.connect = function (...args) {
 				const options = Array.isArray(args[0]) ? args[0][0] : args[0];
@@ -161,7 +179,7 @@ async function run(root, mode) {
 
 		const api = async (url, method = "GET", body, extra) => {
 			const response = await fetch(origin + url, {
-				method, signal: AbortSignal.timeout(3000),
+				method, signal: AbortSignal.timeout(3000), dispatcher: apiAgent,
 				headers: { origin, "content-type": "application/json", ...extra },
 				...(body === undefined ? {} : { body: JSON.stringify(body) }),
 			});
@@ -189,7 +207,8 @@ async function run(root, mode) {
 		assert.equal(job.result?.tested, true);
 		assert.equal(job.result?.html, goodHtml);
 		assert.ok(builderTurn >= 4 && dependencyHits > 0, "demo must load the HTTP dependency through the proxy");
-		assert.equal(tcpHits, 0, "private WebSocket target received a TCP connection");
+		assert.ok(log.includes("demo-smoke-app-listener"), "TCP observer must see the fixture's API client");
+		assert.equal(existsSync(unexpectedConnection), false, "the app listener received an unexpected TCP connection");
 		assert.equal(udpHits, 0, "private WebRTC target received a datagram");
 		assert.ok(log.includes(`demo-smoke-browser:${mode}`), "expected browser did not launch");
 		console.log(`[smoke-demo-runtime] isolated demo job passed via ${mode}; permitted HTTP loaded, private TCP and UDP blocked`);
@@ -199,7 +218,7 @@ async function run(root, mode) {
 		try { if (app?.pid) await stopOwnedSmokeServer(app); }
 		finally {
 			if (udpBound) udp.close();
-			await Promise.all([close(probe), close(tcp), close(provider)]);
+			await Promise.all([close(probe), close(provider), apiAgent.destroy()]);
 		}
 	}
 }

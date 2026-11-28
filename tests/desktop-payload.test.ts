@@ -201,12 +201,13 @@ describe("desktop standalone payload", () => {
 		});
 	});
 
-	it("keeps the Electron runtime out of the packaged desktop app", async () => {
+	it("keeps the standalone Electron app and runtime out of desktop server resources", async () => {
 		const config = await getConfig(path.resolve(import.meta.dirname, ".."), "electron-builder.yml", null);
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-extra-resources-"));
 		try {
 			const runtime = path.join("node_modules", "electron", "dist", "electron");
-			for (const file of [path.join(STANDALONE, runtime), path.join(STANDALONE, "server.js"), "docs/compaction-accounting.md", "electron/server-title-guard.cjs"]) {
+			const shell = path.join("electron", "main.cjs");
+			for (const file of [path.join(STANDALONE, runtime), path.join(STANDALONE, shell), path.join(STANDALONE, "server.js"), "docs/compaction-accounting.md", "electron/server-title-guard.cjs"]) {
 				const target = path.join(root, file);
 				fs.mkdirSync(path.dirname(target), { recursive: true });
 				fs.writeFileSync(target, file);
@@ -223,6 +224,7 @@ describe("desktop standalone payload", () => {
 				const server = path.join(resources, "server", "standalone");
 				assert.ok(fs.existsSync(path.join(server, "server.js")), platform);
 				assert.ok(!fs.existsSync(path.join(server, runtime)), platform);
+				assert.ok(!fs.existsSync(path.join(server, shell)), platform);
 			}
 		} finally { fs.rmSync(root, { recursive: true, force: true }); }
 	});
