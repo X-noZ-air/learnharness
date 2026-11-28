@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { CDPEvents, CDPSession } from "puppeteer-core";
+import type { CDPEvents, CDPSession, Frame } from "puppeteer-core";
 import { demoProxySwitches, isPublicDemoTarget } from "./demo-proxy.mts";
 
 export interface DemoRunResult {
@@ -389,7 +389,8 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 	const onFailed = (req: import("puppeteer-core").HTTPRequest) => failedRequests.push(`${req.url()} (${req.failure()?.errorText ?? "failed"})`);
 	// Puppeteer's pageerror misses exceptions from out-of-process iframes.
 	// Observe their existing CDP sessions before the demo starts executing.
-	const client = page.mainFrame().client;
+	// Both browser paths use CDP, whose frames expose the existing session.
+	const { client } = page.mainFrame() as Frame & { client: CDPSession };
 	const frameSessions = new Set<CDPSession>();
 	const onFrameError = ({ exceptionDetails }: CDPEvents["Runtime.exceptionThrown"]) => {
 		pageErrors.push(exceptionDetails.exception?.description?.split("\n", 1)[0] ?? exceptionDetails.text);
