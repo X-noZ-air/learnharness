@@ -110,6 +110,7 @@ if (process.argv.includes("--browser-service")) {
 			// A hidden window keeps the app lifecycle ordinary on every
 			// platform (no window-all-closed handler is installed here).
 			const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
+			win.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
 			await win.loadURL("about:blank");
 			// Window load is not a DevTools HTTP readiness barrier. Confirm the
 			// endpoint before both production and smoke clients see the handshake.

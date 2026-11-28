@@ -37,7 +37,12 @@ function helperFixture(connected = true, channel = true) {
 	};
 	class FakeWindow {
 		constructor() { state.windows++; }
-		async loadURL(url: string) { assert.equal(url, "about:blank"); }
+		policy?: string;
+		webContents = { setWebRTCIPHandlingPolicy: (policy: string) => { this.policy = policy; } };
+		async loadURL(url: string) {
+			assert.equal(this.policy, "disable_non_proxied_udp");
+			assert.equal(url, "about:blank");
+		}
 	}
 	const net = {
 		createServer: () => Object.assign(new EventEmitter(), {

@@ -1,6 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { createServer, request, type IncomingHttpHeaders } from "node:http";
-import { BlockList, connect, isIP } from "node:net";
+import { BlockList, connect, isIP, type LookupFunction } from "node:net";
 import { hostname, networkInterfaces } from "node:os";
 
 const PRIVATE_DEMO_ADDRESSES = new BlockList();
@@ -54,7 +54,18 @@ async function destination(target: URL) {
 	if (!answers.length || answers.some(({ address }) => !isPublicAddress(address))) {
 		throw new Error("Demo destination blocked");
 	}
-	return { host: answers[0]!.address, port: Number(target.port || (target.protocol === "https:" ? 443 : 80)) };
+	const pinnedLookup: LookupFunction = (_host, options, callback) => {
+		const matching = options.family ? answers.filter(answer => answer.family === options.family) : answers;
+		const first = matching[0];
+		if (!first) {
+			callback(Object.assign(new Error("Demo destination has no matching address"), { code: "ENOTFOUND" }), []);
+		} else if (options.all) {
+			callback(null, matching);
+		} else {
+			callback(null, first.address, first.family);
+		}
+	};
+	return { host, port: Number(target.port || (target.protocol === "https:" ? 443 : 80)), lookup: pinnedLookup, autoSelectFamily: true };
 }
 
 function forwardHeaders(headers: IncomingHttpHeaders): IncomingHttpHeaders {
@@ -79,7 +90,7 @@ export async function demoProxySwitches(): Promise<string[]> {
 				const upstream = await destination(url);
 				if (response.destroyed) return;
 				const remote = request({
-					hostname: upstream.host, port: upstream.port, path: url.pathname + url.search,
+					...upstream, path: url.pathname + url.search,
 					method: incoming.method, headers: { ...forwardHeaders(incoming.headers), host: url.host }, agent: false,
 				}, (result) => {
 					response.writeHead(result.statusCode ?? 502, forwardHeaders(result.headers));

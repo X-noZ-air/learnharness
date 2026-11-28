@@ -120,11 +120,6 @@ for (const extra of ["plugins", "dist"]) {
 		process.exit(1);
 	}
 	try {
-		for (const entry of ["demo-browser.mts", "demo-proxy.mts"]) {
-			const relative = path.join("src", "agent", "subagents", entry);
-			fs.mkdirSync(path.dirname(path.join(STANDALONE, relative)), { recursive: true });
-			fs.copyFileSync(path.join(ROOT, relative), path.join(STANDALONE, relative));
-		}
 		const appManifest = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
 		if (appManifest.main !== "electron/main.cjs") throw new Error("package.json main must be electron/main.cjs");
 		const helperFiles = [

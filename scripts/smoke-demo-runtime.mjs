@@ -7,10 +7,10 @@
  * --runtime defaults to host Node for the import-only gate.
  */
 import assert from "node:assert/strict";
-import childProcess, { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import http from "node:http";
-import { createRequire, registerHooks, syncBuiltinESMExports } from "node:module";
+import { createRequire, registerHooks } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -65,7 +65,7 @@ export function verifyDemoRuntime(standalone, runtime = process.execPath, browse
 		const result = spawnSync(runtime, [fileURLToPath(import.meta.url), "--probe", payload, ...(browserFlag ? [browserFlag] : [])], {
 			cwd: home,
 			env,
-			encoding: "utf8", timeout: 60_000, maxBuffer: 128 * 1024,
+			encoding: "utf8", timeout: browserFlag === "--standalone-browser" ? 120_000 : 60_000, maxBuffer: 128 * 1024,
 		});
 		if (result.status !== 0 || result.error) {
 			throw new Error(`demo runtime probe failed (${result.error?.message ?? result.status}):\n${result.stdout ?? ""}${result.stderr ?? ""}`);
@@ -277,69 +277,14 @@ async function browserProbe(puppeteer) {
 	}
 }
 
-async function standaloneBrowserProbe(root, puppeteer) {
-	assert.equal(process.versions.electron, undefined);
-	assert.equal(process.env.DISPLAY, undefined);
-	assert.equal(process.env.WAYLAND_DISPLAY, undefined);
-	process.chdir(root);
-	const { runDemo } = await import(pathToFileURL(path.join(root, "src/agent/subagents/demo-browser.mts")).href);
-	puppeteer.launch = async () => { throw new Error("The standalone smoke requires the shipped Electron helper"); };
-	let helper;
-	const spawnOriginal = spawn;
-	childProcess.spawn = (binary, args, options) => {
-		const relative = path.relative(fs.realpathSync(root), fs.realpathSync(binary));
-		assert.ok(!path.isAbsolute(relative) && relative.startsWith(`node_modules${path.sep}electron${path.sep}`), "expected the shipped Electron binary");
-		assert.ok(!args.includes("--no-sandbox"));
-		assert.equal(options.env.ELECTRON_DISABLE_SANDBOX, undefined);
-		return helper = spawnOriginal(binary, args, options);
-	};
-	syncBuiltinESMExports();
-	let hits = 0;
-	const fixture = http.createServer((_request, response) => {
-		hits++;
-		response.end("synthetic-session");
-	});
-	fixture.on("upgrade", (_request, socket) => { hits++; socket.destroy(); });
-	try {
-		await new Promise((resolve, reject) => fixture.once("error", reject).listen(0, "127.0.0.1", resolve));
-		const port = fixture.address().port;
-		process.env.PORT = String(port);
-		const result = await runDemo("<script>window.answer = 42</script>", { probe: "window.answer", settleMs: 0 });
-		assert.equal(result.ok, true, JSON.stringify(result));
-		assert.equal(result.probeResult, 42);
-		const url = `127.0.0.1:${port}/api/chats/fixture`;
-		const refused = await runDemo(`<script>
-			window.httpResult = fetch("http://${url}").then(response => response.text(), () => "blocked");
-			window.socketResult = new Promise(resolve => {
-				const socket = new WebSocket("ws://${url}");
-				const timeout = setTimeout(() => { socket.close(); resolve("timeout"); }, 5000);
-				socket.onerror = () => { clearTimeout(timeout); resolve("blocked"); };
-				socket.onopen = () => { clearTimeout(timeout); socket.close(); resolve("connected"); };
-			});
-		</script>`, { probe: "Promise.all([window.httpResult, window.socketResult])", settleMs: 0 });
-		assert.deepEqual(refused.probeResult, ["blocked", "blocked"]);
-		assert.equal(hits, 0, "demo connections must not reach the synthetic app port");
-		assert.ok(helper, "production runDemo must launch the helper");
-		console.log("[smoke-demo-runtime] isolated production helper started with sandbox and blocked HTTP and WebSocket to the app port");
-	} finally {
-		childProcess.spawn = spawnOriginal;
-		syncBuiltinESMExports();
-		try {
-			if (helper) await stopBrowserService(helper);
-		} finally {
-			await new Promise(resolve => fixture.close(resolve));
-		}
-	}
-}
-
 async function main() {
 	const args = process.argv.slice(2);
 	if (args[0] === "--probe") {
 		const { puppeteer, hooks } = await importPayload(args[1]);
-		try {
-			if (args.includes("--standalone-browser")) await standaloneBrowserProbe(args[1], puppeteer);
-		} finally {
-			hooks.deregister();
+		hooks.deregister();
+		if (args.includes("--standalone-browser")) {
+			const { standaloneDemoSmoke } = await import("./lib/standalone-demo-smoke.mjs");
+			await standaloneDemoSmoke(args[1]);
 		}
 		if (args.includes("--browser")) await browserProbe(puppeteer);
 		return;
