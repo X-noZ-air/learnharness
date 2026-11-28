@@ -6,10 +6,10 @@ import { svgImageSource } from "../../../lib/svg-image-source";
 import { browserServiceBinary, NO_CHROME_MESSAGE, resolveChromeExecutablePath, runDemo, type DemoRunResult, type RunDemoOptions } from "./demo-browser.mts";
 
 export {
-	browserServiceBinary, browserServiceRuntime, browserServiceSpawnEnv, describeBrowserServiceFailure, findElectronRuntime,
-	helperSwitches, isIsolatedPageRequestAllowed, loadIsolatedPage, resolveChromeExecutablePath, runDemoOnPage,
+	browserServiceBinary, browserServiceSpawnEnv, describeBrowserServiceFailure, findElectronRuntime,
+	helperSwitches, isIsolatedPageRequestAllowed, loadIsolatedPage, resolveChromeExecutablePath,
 } from "./demo-browser.mts";
-export type { DemoRunResult, ElectronRuntime, RunDemoOptions } from "./demo-browser.mts";
+export type { DemoRunResult, RunDemoOptions } from "./demo-browser.mts";
 
 /**
  * Verification engines for sub-agents: demos use the app's own Electron
