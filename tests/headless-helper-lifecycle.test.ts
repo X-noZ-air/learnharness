@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { setImmediate } from "node:timers/promises";
 import { it, mock } from "node:test";
 import puppeteer, { type Browser } from "puppeteer-core";
-import { createDemoBuilderTools } from "../src/agent/subagents/demo-builder.ts";
+import { createDemoBuilderTools, runDemoBuilder } from "../src/agent/subagents/demo-builder.ts";
 import { realHeadless } from "../src/agent/subagents/headless.ts";
 
 function deferred() {
@@ -23,11 +23,23 @@ function mockElectronVersion() {
 	};
 }
 
+it("logs missing runtimes when demo verification stops at preflight", async () => {
+	const log = mock.method(console, "error", () => {});
+	try {
+		const result = await runDemoBuilder({ title: "Demo", brief: "Fixture" }, {
+			headless: { ...realHeadless, unavailableReason: () => "No browser available to test demos." },
+		});
+		assert.equal(result.html, "");
+		assert.equal(result.notes, "FAILED: No browser available to test demos.");
+		assert.match(String(log.mock.calls[0]?.arguments[0]), /Browser preflight failed/);
+	} finally { log.mock.restore(); }
+});
+
 it("logs browser startup details without exposing them through run_demo", async () => {
 	const helperPath = "/private/fixture/electron";
 	const stderr = "private helper stderr";
 	const restoreVersion = mockElectronVersion();
-	const proc = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+	const proc = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => false });
 	mock.method(childProcess, "spawn", () => {
 		queueMicrotask(() => {
 			proc.stderr.emit("data", Buffer.from(stderr));
@@ -64,9 +76,10 @@ function lifecycleFixture() {
 	const helpers: ReturnType<typeof makeHelper>[] = [];
 	function makeHelper(id: number) {
 		let liveDocument = false, guarded = false;
-		const owner = { alive: true, failRetirement: false, holdNextLoad: false };
+		const owner = { alive: true, failRetirement: false, holdNextLoad: false, missingPage: false, disconnects: 0 };
 		const proc = Object.assign(new EventEmitter(), {
 			exitCode: null as number | null,
+			signalCode: null as NodeJS.Signals | null,
 			stdout: new EventEmitter(), stderr: new EventEmitter(),
 			kill: () => { killed.push(id); owner.alive = false; proc.exitCode = 0; return true; },
 		});
@@ -87,8 +100,8 @@ function lifecycleFixture() {
 		});
 		const browser = { pages: async () => {
 			if (!owner.alive) throw new Error(`dead helper ${id}: pages`);
-			return [page];
-		} } as unknown as Browser;
+			return owner.missingPage ? [] : [page];
+		}, disconnect: async () => { owner.disconnects++; } } as unknown as Browser;
 		const handshake = () => proc.stdout.emit("data", Buffer.from(`BROWSER_SERVICE_CDP ${46000 + id}\n`));
 		return { id, owner, proc, page, browser, handshake, guarded: () => guarded };
 	}
@@ -102,6 +115,7 @@ function lifecycleFixture() {
 	syncBuiltinESMExports();
 	mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0]) => {
 		const id = Number(new URL(String(input)).port) - 46000;
+		if (!helpers[id - 1]?.owner.alive) throw new Error("Fixture CDP endpoint unavailable");
 		return new Response(JSON.stringify({ webSocketDebuggerUrl: `ws://owned.invalid/${id}` }));
 	});
 	mock.method(puppeteer, "connect", async (options: Parameters<typeof puppeteer.connect>[0]) => {
@@ -116,12 +130,52 @@ function lifecycleFixture() {
 		dispose() {
 			// Mark mocks dead before restoring spawn: the next test must not reuse
 			// this fixture's module-global helper, or start a real process.
-			for (const helper of helpers) { helper.owner.alive = false; helper.proc.exitCode = 0; }
+			for (const helper of helpers) {
+				helper.owner.alive = false;
+				helper.proc.exitCode = 0;
+				helper.proc.emit("exit", 0, null);
+			}
 			restoreVersion();
 			mock.restoreAll(); syncBuiltinESMExports();
 		},
 	};
 }
+
+it("replaces a signal-terminated helper before the next demo connects", async () => {
+	const fixture = lifecycleFixture();
+	try {
+		assert.equal((await realHeadless.runDemo("<p>first</p>", { settleMs: 0 })).ok, true);
+		const original = fixture.helpers[0]!;
+		assert.equal(original.owner.disconnects, 1);
+		original.owner.alive = false;
+		original.proc.signalCode = "SIGKILL";
+		original.proc.emit("exit", null, "SIGKILL");
+		assert.equal((await realHeadless.runDemo("<p>next</p>", { settleMs: 0 })).ok, true);
+		assert.equal(fixture.helpers.length, 2);
+		assert.equal(fixture.helpers[1]!.owner.disconnects, 1);
+	} finally { fixture.dispose(); }
+});
+
+it("discards helpers with an unreachable endpoint or no page, and disconnects opened sessions", async () => {
+	const fixture = lifecycleFixture();
+	mock.method(puppeteer, "launch", async () => { throw new Error("No fallback browser"); });
+	mock.method(console, "error", () => {});
+	try {
+		const run = () => realHeadless.runDemo("<p>demo</p>", { settleMs: 0 });
+		assert.equal((await run()).ok, true);
+		const first = fixture.helpers[0]!;
+		first.owner.alive = false;
+		await assert.rejects(run(), /No browser available/);
+		assert.deepEqual(fixture.killed, [1]);
+		assert.equal((await run()).ok, true);
+		const second = fixture.helpers[1]!;
+		second.owner.missingPage = true;
+		await assert.rejects(run(), /No browser available/);
+		assert.deepEqual(fixture.killed, [1, 2]);
+		assert.equal(second.owner.disconnects, 2);
+		assert.equal((await run()).ok, true);
+	} finally { fixture.dispose(); }
+});
 
 it("a queued production demo acquires a fresh helper after the active helper cannot retire", { timeout: 5_000 }, async () => {
 	const fixture = lifecycleFixture();

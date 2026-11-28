@@ -4,7 +4,7 @@ Demos run model-written JavaScript, so LearnHarness tests each demo in a browser
 
 ## Why the host needs a profile
 
-Ubuntu 24.04 sets `kernel.apparmor_restrict_unprivileged_userns=1`. An unprivileged program may create the user namespaces that Chromium's sandbox relies on only if an AppArmor profile names it and allows `userns`. Google Chrome ships such a profile at `/etc/apparmor.d/chrome`. The bundled Electron binary has none, and its `chrome-sandbox` helper is not setuid root. Without a profile the helper aborts at startup with `The SUID sandbox helper binary was found, but is not configured correctly`. The demo then fails and its error names the sandbox.
+Ubuntu 24.04 sets `kernel.apparmor_restrict_unprivileged_userns=1`. An unprivileged program may create the user namespaces that Chromium's sandbox relies on only if an AppArmor profile names it and allows `userns`. Google Chrome ships such a profile at `/etc/apparmor.d/chrome`. The bundled Electron binary has none, and its `chrome-sandbox` helper is not setuid root. Without a profile the helper aborts at startup with `The SUID sandbox helper binary was found, but is not configured correctly` in the server journal.
 
 ## Profile
 
@@ -35,9 +35,9 @@ The profile is loaded at boot with the others. It needs no restart of `werft-lea
 
 ## Check
 
-After a rollout that includes the helper, create a demo in a session. Or run the service's environment by hand and look for the helper start in the journal. A working helper leaves no `browser helper` error in `journalctl --user -u werft-learnharness`. A failing one reports the exit code and the end of its stderr in the demo's failure note.
+After rollout, create a demo in a session. If verification fails, run `journalctl --user -u werft-learnharness -n 100` and look for `Browser helper startup failed`. The journal records the startup error and, when available, the exit code or signal and the end of stderr. The demo displays a generic verification failure.
 
-To remove the permission, run `sudo apparmor_parser -R /etc/apparmor.d/learnharness-electron` and delete the file. Figures keep working; demos fail again with the sandbox message.
+To remove the permission, run `sudo apparmor_parser -R /etc/apparmor.d/learnharness-electron` and delete the file. Figures keep working. Demo startup failures appear in the server journal.
 
 ## Release size
 

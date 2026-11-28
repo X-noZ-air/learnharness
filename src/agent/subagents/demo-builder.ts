@@ -187,6 +187,7 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 
 	const reason = headless.unavailableReason();
 	if (reason) {
+		console.error("[demo] Browser preflight failed: no Electron runtime or system Chrome/Chromium found", reason);
 		return { title, html: "", tested: true, notes: `FAILED: ${reason}` };
 	}
 

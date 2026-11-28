@@ -1,4 +1,6 @@
 import * as fs from "node:fs";
+import { BlockList, isIP } from "node:net";
+import { hostname } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
@@ -225,6 +227,12 @@ export function browserServiceBinary(): string | null {
 const BROWSER_SERVICE_TIMEOUT_MS = 15_000;
 let browserServiceProc: import("node:child_process").ChildProcess | null = null;
 
+function discardBrowserService(proc: NonNullable<typeof browserServiceProc>) {
+	if (browserServiceProc !== proc) return;
+	browserServiceProc = null;
+	proc.kill();
+}
+
 /** Bounded, single-line description of a failed helper start (pure; exported
  *  for tests). */
 export function describeBrowserServiceFailure(what: string, stderr: string): string {
@@ -246,7 +254,7 @@ async function connectBrowserService(): Promise<ConnectedBrowserService> {
 	let port: number | null = null;
 	let proc = browserServiceProc;
 
-	if (proc && proc.exitCode === null) {
+	if (proc && proc.exitCode === null && proc.signalCode === null) {
 		// Helper alive from a previous run — reuse its endpoint.
 		port = (proc as { __cdpPort?: number }).__cdpPort ?? null;
 	}
@@ -261,6 +269,9 @@ async function connectBrowserService(): Promise<ConnectedBrowserService> {
 		});
 		browserServiceProc = proc;
 		const startingProc = proc;
+		startingProc.once("exit", () => {
+			if (browserServiceProc === startingProc) browserServiceProc = null;
+		});
 		let stderr = "";
 		startingProc.stderr?.on("data", (chunk: Buffer) => {
 			stderr = (stderr + chunk.toString("utf8")).slice(-4_000);
@@ -274,7 +285,6 @@ async function connectBrowserService(): Promise<ConnectedBrowserService> {
 				};
 				const timer = setTimeout(() => {
 					fail(`the browser helper did not announce its endpoint within ${BROWSER_SERVICE_TIMEOUT_MS / 1000}s`);
-					startingProc.kill();
 				}, BROWSER_SERVICE_TIMEOUT_MS);
 				const onData = (chunk: Buffer) => {
 					buf += chunk.toString("utf8");
@@ -292,21 +302,26 @@ async function connectBrowserService(): Promise<ConnectedBrowserService> {
 				startingProc.once("close", (code, signal) => fail(`the browser helper exited during startup (${signal ?? `code ${code}`})`));
 			});
 		} catch (error) {
-			browserServiceProc = null;
+			discardBrowserService(startingProc);
 			throw error;
 		}
 		(proc as { __cdpPort?: number }).__cdpPort = port;
 	}
 
 	if (!proc) throw new Error("Browser helper process is unavailable");
-	const version = await fetch(`http://127.0.0.1:${port}/json/version`);
-	const info = (await version.json()) as { webSocketDebuggerUrl?: string };
-	if (!info.webSocketDebuggerUrl) throw new Error("Browser helper did not provide a DevTools endpoint");
-	const browser = await puppeteer.connect({
-		browserWSEndpoint: info.webSocketDebuggerUrl,
-		defaultViewport: null,
-	});
-	return { browser, proc };
+	try {
+		const version = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5_000) });
+		const info = (await version.json()) as { webSocketDebuggerUrl?: string };
+		if (!info.webSocketDebuggerUrl) throw new Error("Browser helper did not provide a DevTools endpoint");
+		const browser = await puppeteer.connect({
+			browserWSEndpoint: info.webSocketDebuggerUrl,
+			defaultViewport: null,
+		});
+		return { browser, proc };
+	} catch (error) {
+		discardBrowserService(proc);
+		throw error;
+	}
 }
 
 /** Serialize acquisition, page use and invalidation together: the helper owns
@@ -318,30 +333,34 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 	// Helper first (owner ruling 2026-10-10: the app's own Chromium primary,
 	// system Chrome fallback) — deterministic across users, zero install.
 	const run = async (): Promise<{ value: T } | null> => {
-		let helper: ConnectedBrowserService;
-		let page: import("puppeteer-core").Page;
+		let helper: ConnectedBrowserService | undefined;
 		try {
-			helper = await connectBrowserService();
-			const target = (await helper.browser.pages()).find((p) => p.target().type() === "page");
-			if (!target) throw new Error("browser service: no page target");
-			page = target;
-		} catch (error) {
-			console.error("[demo] Browser helper startup failed", error);
-			return null;
-		}
-		try {
-			return { value: await fn(page) };
-		} catch (error) {
-			if (error instanceof IsolatedPageCleanupError) {
-				// A failed retirement must never leave a live untrusted document
-				// on the shared target. The next job starts a fresh owned helper.
-				helper.proc.kill();
-				if (browserServiceProc === helper.proc) browserServiceProc = null;
+			let page: import("puppeteer-core").Page;
+			try {
+				helper = await connectBrowserService();
+				const target = (await helper.browser.pages()).find((p) => p.target().type() === "page");
+				if (!target) throw new Error("browser service: no page target");
+				page = target;
+			} catch (error) {
+				if (helper) discardBrowserService(helper.proc);
+				console.error("[demo] Browser helper startup failed", error);
+				return null;
 			}
-			throw error;
+			try {
+				return { value: await fn(page) };
+			} catch (error) {
+				if (error instanceof IsolatedPageCleanupError) discardBrowserService(helper.proc);
+				throw error;
+			}
 		} finally {
-			// Drop all page state (JS heap, listeners) between jobs.
-			await page.goto("about:blank").catch(() => {});
+			if (helper) {
+				try {
+					await helper.browser.disconnect();
+				} catch (error) {
+					discardBrowserService(helper.proc);
+					console.error("[demo] Browser helper disconnect failed", error);
+				}
+			}
 		}
 	};
 	const next = helperPageChain.then(run, run);
@@ -380,11 +399,35 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 // included) are aborted while the page is loaded.
 
 const ISOLATED_PAGE_SCHEMES = new Set(["http:", "https:", "data:", "blob:", "about:"]);
+const PRIVATE_DEMO_ADDRESSES = new BlockList();
+PRIVATE_DEMO_ADDRESSES.addSubnet("0.0.0.0", 8);
+PRIVATE_DEMO_ADDRESSES.addSubnet("10.0.0.0", 8);
+PRIVATE_DEMO_ADDRESSES.addSubnet("127.0.0.0", 8);
+PRIVATE_DEMO_ADDRESSES.addSubnet("169.254.0.0", 16);
+PRIVATE_DEMO_ADDRESSES.addSubnet("172.16.0.0", 12);
+PRIVATE_DEMO_ADDRESSES.addSubnet("192.168.0.0", 16);
+PRIVATE_DEMO_ADDRESSES.addAddress("::", "ipv6");
+PRIVATE_DEMO_ADDRESSES.addAddress("::1", "ipv6");
+PRIVATE_DEMO_ADDRESSES.addSubnet("fc00::", 7, "ipv6");
+PRIVATE_DEMO_ADDRESSES.addSubnet("fe80::", 10, "ipv6");
 
-/** Request filter for isolated pages (pure; exported for tests). */
+function normalizeDemoHost(host: string): string {
+	return host.trim().toLowerCase().replace(/^\[|\]$|\.$/g, "");
+}
+
 export function isIsolatedPageRequestAllowed(url: string): boolean {
 	try {
-		return ISOLATED_PAGE_SCHEMES.has(new URL(url).protocol);
+		const target = new URL(url);
+		if (!ISOLATED_PAGE_SCHEMES.has(target.protocol)) return false;
+		if (target.protocol !== "http:" && target.protocol !== "https:") return true;
+		const host = normalizeDemoHost(target.hostname);
+		const port = Number(target.port || (target.protocol === "https:" ? 443 : 80));
+		if (port === Number(process.env.PORT || 3000)) return false;
+		if (host === "localhost" || host.endsWith(".localhost") || host === "localhost.localdomain") return false;
+		const serverHosts = [hostname(), process.env.HOSTNAME ?? "", ...(process.env.LH_ALLOWED_HOSTS ?? "").split(",")];
+		if (serverHosts.some(name => normalizeDemoHost(name) === host)) return false;
+		const family = isIP(host);
+		return !family || !PRIVATE_DEMO_ADDRESSES.check(host, family === 4 ? "ipv4" : "ipv6");
 	} catch {
 		return false;
 	}

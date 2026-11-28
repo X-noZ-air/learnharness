@@ -145,7 +145,11 @@ describe("desktop standalone payload", () => {
 			const payload = path.join(root, STANDALONE);
 			assert.equal(createRequire(import.meta.url).resolve(payload), path.join(payload, "electron", "main.cjs"));
 			assert.equal(JSON.parse(fs.readFileSync(path.join(payload, "package.json"), "utf8")).type, "commonjs");
-			assert.deepEqual(fs.readdirSync(path.join(payload, "electron")).sort(), fs.readdirSync(path.join(root, "electron")).sort());
+			assert.deepEqual(fs.readdirSync(path.join(payload, "electron")).sort(), [
+				"appearance-chrome.cjs", "attachment-picker.cjs", "browser-service-readiness.cjs",
+				"chatgpt-ipc.cjs", "chatgpt.cjs", "desktop-api.cjs", "main.cjs", "subscription-ipc.cjs",
+				"subscription-store.cjs", "subscriptions.cjs", "web-subscription-browser.cjs",
+			]);
 			assert.ok(fs.existsSync(path.join(root, "dist", "old.app", "nested.dmg")));
 			assert.ok(fs.existsSync(path.join(root, "node_modules", "electron", "dist", "electron.exe")));
 			for (const file of runtime) assert.ok(fs.existsSync(path.join(root, STANDALONE, file)), file);

@@ -5,6 +5,7 @@
  * they run. The helper's page is reused, so the filter must come off again.
  */
 import assert from "node:assert/strict";
+import { hostname } from "node:os";
 import { describe, it } from "node:test";
 import { isIsolatedPageRequestAllowed, loadIsolatedPage } from "../src/agent/subagents/headless.ts";
 
@@ -80,6 +81,30 @@ describe("isolated page request filter", () => {
 			assert.equal(isIsolatedPageRequestAllowed(url), false, url);
 		}
 	});
+
+	it("rejects private addresses, app hosts and the app port", () => {
+		const originalHosts = process.env.LH_ALLOWED_HOSTS;
+		const originalPort = process.env.PORT;
+		process.env.LH_ALLOWED_HOSTS = "learning.example";
+		process.env.PORT = "49321";
+		try {
+			for (const host of [
+				"LOCALHOST.", "browser.localhost", "127.4.3.2", "2130706433", "0.0.0.0",
+				"10.1.2.3", "172.31.255.254", "192.168.1.1", "169.254.1.2",
+				"[::]", "[::1]", "[::ffff:127.3.2.1]", "[::ffff:a01:203]",
+				"[fd00::1]", "[fe81::1]", hostname(), "learning.example.",
+			]) {
+				assert.equal(isIsolatedPageRequestAllowed(`http://${host}/demo`), false, host);
+			}
+			assert.equal(isIsolatedPageRequestAllowed("https://example.com:49321/demo"), false);
+			assert.equal(isIsolatedPageRequestAllowed("https://example.com/demo"), true);
+		} finally {
+			if (originalHosts === undefined) delete process.env.LH_ALLOWED_HOSTS;
+			else process.env.LH_ALLOWED_HOSTS = originalHosts;
+			if (originalPort === undefined) delete process.env.PORT;
+			else process.env.PORT = originalPort;
+		}
+	});
 });
 
 describe("loadIsolatedPage", () => {
@@ -90,6 +115,7 @@ describe("loadIsolatedPage", () => {
 		assert.ok(!fake.calls.some((call) => call.includes("file:")));
 		assert.deepEqual(fake.request("https://cdn.example/lib.js"), ["continue"]);
 		assert.deepEqual(fake.request("file:///etc/passwd"), ["abort accessdenied"]);
+		assert.deepEqual(fake.request("http://127.0.0.1:43123/api/chats/fixture"), ["abort accessdenied"]);
 		await cleanup();
 	});
 

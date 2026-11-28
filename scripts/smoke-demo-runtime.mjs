@@ -203,15 +203,30 @@ async function browserProbe(puppeteer) {
 		assert.equal(await page.$("#increment"), null, "page state was not cleared");
 		assert.deepEqual(failures, [], "page reset console/page/network errors");
 		const listeners = ["request", "console", "pageerror", "requestfailed"].map(event => page.listenerCount(event));
-		const cdn = http.createServer((_request, response) => { response.setHeader("content-type", "text/javascript"); response.end("window.ownedDependency = 42;"); });
-		await new Promise(resolve => cdn.listen(0, "127.0.0.1", resolve));
+		let privateRequests = 0;
+		const privateFixture = http.createServer((_request, response) => {
+			privateRequests++;
+			response.setHeader("access-control-allow-origin", "*");
+			response.end("synthetic-session-canary");
+		});
+		await new Promise(resolve => privateFixture.listen(0, "127.0.0.1", resolve));
 		try {
-			const url = `http://127.0.0.1:${cdn.address().port}/owned.js`;
-			const good = () => runDemoOnPage(page, `<script src="${url}"></script><button id="owned">owned</button>`, {
+			const fixtureScript = `data:text/javascript;base64,${Buffer.from("window.ownedDependency = 42;").toString("base64")}`;
+			const good = () => runDemoOnPage(page, `<script src="${fixtureScript}"></script><button id="owned">owned</button>`, {
 				settleMs: 20, probe: '({ origin: location.origin, dependency: window.ownedDependency, button: !!document.querySelector("#owned"), previous: typeof window.previous })',
 			});
 			assert.deepEqual(await good(), { consoleErrors: [], pageErrors: [], failedRequests: [], ok: true,
 				probeResult: { origin: "null", dependency: 42, button: true, previous: "undefined" } });
+			const origin = `http://127.0.0.1:${privateFixture.address().port}`;
+			const chatURL = `${origin}/api/chats/fixture`;
+			const navigationURL = `${origin}/navigation`;
+			const privateRun = await runDemoOnPage(page,
+				`<iframe src="${navigationURL}"></iframe><script>window.fixtureRead = fetch(${JSON.stringify(chatURL)}).then(response => response.text(), () => "blocked");</script>`,
+				{ settleMs: 20, probe: "window.fixtureRead" });
+			assert.equal(privateRun.probeResult, "blocked");
+			assert.equal(privateRun.ok, false);
+			assert.ok(privateRun.failedRequests.some(value => value.startsWith(navigationURL)));
+			assert.equal(privateRequests, 0, "demo requests must never reach the private fixture");
 			const broken = await runDemoOnPage(page, '<script>window.previous = 1; console.error("owned console failure"); throw new Error("owned page failure")</script>', { settleMs: 20, probe: '(() => { throw new Error("owned probe failure") })()' });
 			assert.equal(broken.ok, false);
 			assert.ok(broken.consoleErrors.some(value => value.includes("owned console failure")));
@@ -225,8 +240,8 @@ async function browserProbe(puppeteer) {
 			assert.equal(page.url(), "about:blank");
 			assert.equal((await good()).ok, true, "clean reuse after load/page/probe failure");
 			assert.deepEqual(["request", "console", "pageerror", "requestfailed"].map(event => page.listenerCount(event)), listeners, "no production listeners survive retirement");
-		} finally { await new Promise(resolve => cdn.close(resolve)); }
-		console.log("[smoke-demo-runtime] actual production loader/demo: opaque origin, active file refusal, inline/CDN/probe/error behavior, guarded reset and failure/reuse passed (no Chrome fallback)");
+		} finally { await new Promise(resolve => privateFixture.close(resolve)); }
+		console.log("[smoke-demo-runtime] production loader: opaque origin, file/private requests blocked, dependency/probe/error handling and guarded reuse passed");
 	} catch (err) {
 		failed = true;
 		throw new Error(`browser-service probe failed at local CDP/browser interaction\n--- browser-service output ---\n${output}\n${errors}`, { cause: err });

@@ -116,17 +116,18 @@ for (const extra of ["plugins", "dist"]) {
 	const binaryName = exists(path.join(from, "path.txt")) ? fs.readFileSync(path.join(from, "path.txt"), "utf8").trim() : "";
 	if (!binaryName || !exists(path.join(from, "dist", binaryName))) {
 		console.error("[build-server] REFUSING: node_modules/electron has no downloaded runtime (path.txt / dist/).");
-		console.error("             Demos need the browser helper. Run `npm ci` without --ignore-scripts, or `node node_modules/electron/install.js`.");
+		console.error("             Demos need the browser helper. Run `node node_modules/electron/install.js` first.");
 		process.exit(1);
 	}
 	try {
 		const appManifest = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
 		if (appManifest.main !== "electron/main.cjs") throw new Error("package.json main must be electron/main.cjs");
-		for (const module of [
+		const helperFiles = [
 			"main.cjs", "appearance-chrome.cjs", "attachment-picker.cjs", "browser-service-readiness.cjs",
 			"chatgpt-ipc.cjs", "chatgpt.cjs", "desktop-api.cjs", "subscription-ipc.cjs",
 			"subscription-store.cjs", "subscriptions.cjs", "web-subscription-browser.cjs",
-		]) {
+		];
+		for (const module of helperFiles) {
 			const entry = path.join("electron", module);
 			if (!fs.statSync(path.join(ROOT, entry), { throwIfNoEntry: false })?.isFile()) {
 				throw new Error(`Missing ${entry}`);
@@ -138,7 +139,8 @@ for (const extra of ["plugins", "dist"]) {
 			: { type: appManifest.type };
 		const appDir = path.join(STANDALONE, "electron");
 		fs.rmSync(appDir, { recursive: true, force: true });
-		copyTree(path.join(ROOT, "electron"), appDir);
+		fs.mkdirSync(appDir);
+		for (const file of helperFiles) fs.copyFileSync(path.join(ROOT, "electron", file), path.join(appDir, file));
 		fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, main: appManifest.main }, null, 2) + "\n");
 	} catch (error) {
 		console.error("[build-server] REFUSING: browser helper app is missing or incomplete.", error);
