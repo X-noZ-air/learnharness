@@ -37,6 +37,10 @@ function withPayload(test: (fixture: {
 		write("scripts/install-plugin-local.mjs", fs.readFileSync(new URL("../scripts/install-plugin-local.mjs", import.meta.url), "utf8"));
 		write("package.json", JSON.stringify({ version: "0.4.1" }));
 		write("LICENSE", "AGPL-3.0-only fixture");
+		// The downloaded Electron runtime (what `npm ci` leaves in a checkout).
+		write(path.join("node_modules", "electron", "package.json"), JSON.stringify({ name: "electron" }));
+		write(path.join("node_modules", "electron", "path.txt"), "electron");
+		write(path.join("node_modules", "electron", "dist", "electron"), "runtime-binary");
 		write("core-plugins.json", fs.readFileSync(new URL("../core-plugins.json", import.meta.url), "utf8"));
 		write("scripts/build-core-plugins.mjs", fs.readFileSync(new URL("../scripts/build-core-plugins.mjs", import.meta.url), "utf8"));
 		write("src/core/plugins.ts", fs.readFileSync(new URL("../src/core/plugins.ts", import.meta.url), "utf8"));
@@ -105,8 +109,10 @@ describe("desktop standalone payload", () => {
 		} finally { await host.dispose(); fs.rmSync(home, { recursive: true, force: true }); }
 	});
 
-	it("removes traced authoring sources/installers/dev Electron, preserving runtime modules and native binaries", () => {
+	it("removes traced authoring sources/installers and ships the Electron runtime, preserving runtime modules and native binaries", () => {
 		withPayload(({ root, write, run }) => {
+			// The tracer's inlined copy of the package is replaced, not kept.
+			write(path.join(STANDALONE, "node_modules", "electron", "index.js"), "downloads at runtime");
 			for (const extra of [path.join("dist", "old.app", "nested.dmg"), path.join("node_modules", "electron", "dist", "electron.exe"), path.join("plugins", "rich-code-blocks", "tests", "browser.mjs")]) {
 				// BOTH copies exist: curation must not touch the real repo's build/runtime.
 				write(extra);
@@ -127,7 +133,11 @@ describe("desktop standalone payload", () => {
 			assert.ok(fs.existsSync(path.join(root, "plugins", "rich-code-blocks", "tests", "browser.mjs")));
 			assert.deepEqual(fs.readdirSync(path.join(root, STANDALONE, "core-plugins")).sort(), ["coding-questions", "drawing-pad", "flashcards", "rich-code-blocks"]);
 			assert.equal(fs.readFileSync(path.join(root, STANDALONE, "core-plugins", "flashcards", "assets", "font.woff"), "utf8"), "bundled-font");
-			assert.equal(fs.existsSync(path.join(root, STANDALONE, "node_modules", "electron")), false);
+			// A plain-Node server finds its browser helper beside its code.
+			const shipped = path.join(root, STANDALONE, "node_modules", "electron");
+			assert.equal(fs.readFileSync(path.join(shipped, "path.txt"), "utf8"), "electron");
+			assert.equal(fs.readFileSync(path.join(shipped, "dist", "electron"), "utf8"), "runtime-binary");
+			assert.equal(fs.existsSync(path.join(shipped, "index.js")), false, "the runtime-downloading package code is not shipped");
 			assert.ok(fs.existsSync(path.join(root, "dist", "old.app", "nested.dmg")));
 			assert.ok(fs.existsSync(path.join(root, "node_modules", "electron", "dist", "electron.exe")));
 			for (const file of runtime) assert.ok(fs.existsSync(path.join(root, STANDALONE, file)), file);
@@ -138,6 +148,20 @@ describe("desktop standalone payload", () => {
 				assert.ok(fs.existsSync(path.join(root, STANDALONE, asset)), asset);
 			}
 		});
+	});
+
+	it("refuses to build a payload without the browser helper runtime", () => {
+		withPayload(({ root, run }) => {
+			fs.rmSync(path.join(root, "node_modules", "electron", "dist"), { recursive: true, force: true });
+			const result = run();
+			assert.notEqual(result.status, 0);
+			assert.match(String(result.stderr), /REFUSING: node_modules\/electron has no downloaded runtime/);
+		});
+	});
+
+	it("keeps the Electron runtime out of the packaged desktop app", () => {
+		const config = fs.readFileSync(new URL("../electron-builder.yml", import.meta.url), "utf8");
+		assert.match(config, /- "!standalone\/node_modules\/electron\/\*\*"/);
 	});
 
 	it("ships complete authoring docs with self-contained relative links and heading anchors", () => {

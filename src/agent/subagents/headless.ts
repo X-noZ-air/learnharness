@@ -1,5 +1,4 @@
 import * as fs from "node:fs";
-import { createRequire } from "node:module";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
@@ -9,8 +8,10 @@ import { svgImageSource } from "../../../lib/svg-image-source";
 /**
  * Verification engines for sub-agents: demos use the app's own Electron
  * browser-service via puppeteer-core, with system Chrome as fallback.
- * SVGs use only resvg; PDFs use pdfjs + Skia (no browser).
- * No extra Chromium is shipped or downloaded.
+ * SVGs use only resvg; PDFs use pdfjs + Skia (no browser): only demo
+ * execution depends on `available()` / `unavailableReason()`.
+ * No extra Chromium is downloaded; a server that is not itself an Electron
+ * process ships the Electron runtime in its payload (scripts/build-server.mjs).
  *
  * Chrome fallback resolution: CHROME_PATH first, then common macOS,
  * Windows and Linux install paths. `available()` is a cheap executable
@@ -74,9 +75,10 @@ export interface RenderedPdfPage {
 }
 
 export interface HeadlessApi {
-	/** True when a browser helper or Chrome is resolvable (cheap, no launch). */
+	/** True when a browser helper or Chrome is resolvable (cheap, no launch).
+	 *  Concerns demo execution only; SVG and PDF rendering are native. */
 	available(): boolean;
-	/** Why not — for error messages. */
+	/** Why not — for error messages (demo execution only). */
 	unavailableReason(): string | null;
 	/** Execute HTML in a browser, capture errors, optionally probe. */
 	runDemo(html: string, opts?: RunDemoOptions): Promise<DemoRunResult>;
@@ -125,8 +127,9 @@ export function resolveChromeExecutablePath(): string | null {
 }
 
 const NO_CHROME_MESSAGE =
-	"No render engine available: the app's own browser helper failed to start and no system Chrome/Chromium was found. " +
-	"Install Google Chrome or set CHROME_PATH to a Chrome executable. " +
+	"No browser available to test demos: this install carries no browser helper (the Electron runtime is missing " +
+	"from the server payload) and no system Chrome/Chromium was found. " +
+	"Rebuild the server with scripts/build-server.mjs, install Google Chrome, or set CHROME_PATH to a Chrome executable. " +
 	"(Verification is mandatory — demos are never delivered untested.)";
 
 // ─── The app's own Chromium as a browser service (Wave E stage 3) ────────────
@@ -160,22 +163,91 @@ export function browserServiceSpawnEnv(
 	return out;
 }
 
-/** The helper binary: inside the packaged app the server runs under
- *  ELECTRON_RUN_AS_NODE so process.execPath IS the app binary; in dev
- *  (plain node) the electron package resolves to the dev binary path. */
-export function browserServiceBinary(): string | null {
-	if (process.versions.electron) return process.execPath;
-	try {
-		const req = createRequire(import.meta.url);
-		const p = req("electron") as unknown as string;
-		return typeof p === "string" && p.length > 0 ? p : null;
-	} catch {
-		return null;
+export interface ElectronRuntime {
+	/** The Electron executable. */
+	binary: string;
+	/** The directory holding node_modules/electron: the app Electron must be
+	 *  pointed at, since flagless it would open Electron's default app. */
+	appDir: string;
+}
+
+/** Locate the Electron runtime shipped as a package, without executing it.
+ *  Walks up from `startDir` for node_modules/electron and reads the `path.txt`
+ *  its installer wrote. Deliberately NOT `require("electron")`: the bundler
+ *  inlines that package's index.js into the server chunks, whose first act on
+ *  a missing binary is a runtime download (pure; exported for tests). */
+export function findElectronRuntime(startDir: string): ElectronRuntime | null {
+	for (let dir = path.resolve(startDir); ; dir = path.dirname(dir)) {
+		const pkg = path.join(dir, "node_modules", "electron");
+		try {
+			const relative = fs.readFileSync(path.join(pkg, "path.txt"), "utf8").trim();
+			const binary = path.join(pkg, "dist", relative);
+			if (relative && fs.statSync(binary).isFile()) return { binary, appDir: dir };
+		} catch {
+			/* no package here, or no downloaded binary — keep climbing */
+		}
+		if (path.dirname(dir) === dir) return null;
 	}
+}
+
+/** Operator opt-in: run the Linux helper without Chromium's process sandbox.
+ *  Off by default. A hardened host (AppArmor's unprivileged-userns rule, a
+ *  non-setuid chrome-sandbox) can make the sandbox unusable for a plain
+ *  Electron binary, and Electron then aborts instead of running unsandboxed. */
+export const NO_SANDBOX_ENV = "LH_BROWSER_NO_SANDBOX";
+
+/** Command-line switches for the helper (pure; exported for tests). On Linux
+ *  the helper owns only a hidden window, so it runs on Chromium's headless
+ *  display backend: a server has no X/Wayland session, and without this
+ *  Electron exits at startup with "Missing X server or $DISPLAY". The operator
+ *  opt-out of the process sandbox is explicit, never inferred. */
+export function helperSwitches(env: Record<string, string | undefined> = process.env, platform: string = process.platform): string[] {
+	if (platform !== "linux") return [];
+	return ["--ozone-platform=headless", ...(env[NO_SANDBOX_ENV] === "1" ? ["--no-sandbox"] : [])];
+}
+
+/** The helper runtime. Inside the packaged app the server runs under
+ *  ELECTRON_RUN_AS_NODE so process.execPath IS the app binary and needs no app
+ *  argument. A plain-Node server (dev, the browser-hosted Linux standalone)
+ *  uses the Electron runtime beside its code. */
+export function browserServiceRuntime(): { binary: string; appArgs: string[] } | null {
+	if (process.versions.electron) return { binary: process.execPath, appArgs: ["--browser-service", ...helperSwitches()] };
+	// The bundler may rewrite import.meta.url to a virtual path, so anchor on
+	// the running server first: a standalone's server.js chdirs into its own
+	// directory, and its entry script sits there.
+	const anchors: Array<string | null> = [process.cwd(), process.argv[1] ? path.dirname(process.argv[1]) : null];
+	try {
+		anchors.push(path.dirname(fileURLToPath(import.meta.url)));
+	} catch {
+		/* virtual module URL */
+	}
+	for (const anchor of anchors) {
+		const runtime = anchor ? findElectronRuntime(anchor) : null;
+		if (runtime) return { binary: runtime.binary, appArgs: [runtime.appDir, "--browser-service", ...helperSwitches()] };
+	}
+	return null;
+}
+
+/** The helper binary, when this install has one. */
+export function browserServiceBinary(): string | null {
+	return browserServiceRuntime()?.binary ?? null;
 }
 
 const BROWSER_SERVICE_TIMEOUT_MS = 15_000;
 let browserServiceProc: import("node:child_process").ChildProcess | null = null;
+/** Why the last helper start failed (exit code, stderr tail, timeout), so the
+ *  error a learner or operator sees names the real cause instead of a guess. */
+let browserServiceFailure: string | null = null;
+
+/** Bounded, single-line description of a failed helper start (pure; exported
+ *  for tests). */
+export function describeBrowserServiceFailure(what: string, stderr: string): string {
+	const tail = stderr.trim().split(/\r?\n/).slice(-3).join(" | ").slice(-400);
+	const hint = /sandbox/i.test(tail)
+		? ` — the Chromium sandbox is unavailable to this process; allow it on the host, or set ${NO_SANDBOX_ENV}=1 to run the helper unsandboxed (only on a single-user server you trust)`
+		: "";
+	return (tail ? `${what} (${tail})` : what) + hint;
+}
 
 type ConnectedBrowserService = {
 	browser: import("puppeteer-core").Browser;
@@ -193,17 +265,13 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 		port = (proc as { __cdpPort?: number }).__cdpPort ?? null;
 	}
 	if (port === null) {
-		const binary = browserServiceBinary();
-		if (!binary) return null;
-		// Packaged: execPath runs the bundled app (flag reaches main.cjs).
-		// Dev: the bare electron binary needs the repo root as the app arg —
-		// flagless it would open Electron's default app instead of our shell.
-		const appArgs = process.versions.electron ? ["--browser-service"] : [
-			// src/agent/subagents → repo root
-			path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."),
-			"--browser-service",
-		];
-		proc = spawn(binary, appArgs, {
+		const runtime = browserServiceRuntime();
+		if (!runtime) {
+			browserServiceFailure = "this install carries no browser helper (no Electron runtime beside the server)";
+			return null;
+		}
+		browserServiceFailure = null;
+		proc = spawn(runtime.binary, runtime.appArgs, {
 			// Cast: the sanitizer is pure over a loose record; NODE_ENV is
 			// always present in a real process.env.
 			env: browserServiceSpawnEnv(process.env) as NodeJS.ProcessEnv,
@@ -211,9 +279,17 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 		});
 		browserServiceProc = proc;
 		const startingProc = proc;
+		let stderr = "";
+		startingProc.stderr?.on("data", (chunk: Buffer) => {
+			stderr = (stderr + chunk.toString("utf8")).slice(-4_000);
+		});
 		port = await new Promise<number | null>((resolve) => {
 			let buf = "";
 			const timer = setTimeout(() => {
+				browserServiceFailure = describeBrowserServiceFailure(
+					`the browser helper did not announce its endpoint within ${BROWSER_SERVICE_TIMEOUT_MS / 1000}s`,
+					stderr,
+				);
 				startingProc.kill();
 				resolve(null);
 			}, BROWSER_SERVICE_TIMEOUT_MS);
@@ -226,8 +302,17 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 				}
 			};
 			startingProc.stdout!.on("data", onData);
-			startingProc.once("exit", () => {
+			startingProc.once("error", (error) => {
 				clearTimeout(timer);
+				browserServiceFailure = describeBrowserServiceFailure(`the browser helper could not be started: ${error.message}`, stderr);
+				resolve(null);
+			});
+			startingProc.once("exit", (code, signal) => {
+				clearTimeout(timer);
+				browserServiceFailure ??= describeBrowserServiceFailure(
+					`the browser helper exited during startup (${signal ?? `code ${code}`})`,
+					stderr,
+				);
 				resolve(null);
 			});
 		});
@@ -292,6 +377,11 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 	// Chrome fallback: per-job launch, close on the way out (old semantics).
 	const puppeteer = (await import("puppeteer-core")).default;
 	const executablePath = resolveChromeExecutablePath();
+	if (!executablePath && browserServiceFailure) {
+		// Name the helper's real failure rather than puppeteer's generic
+		// "could not find Chrome" for a fallback nobody expected to work.
+		throw new Error(`No browser available to test demos: ${browserServiceFailure}, and no system Chrome/Chromium was found.`);
+	}
 	const browser = await puppeteer.launch({
 		headless: true,
 		// Explicit path when we found one; otherwise let puppeteer resolve the
