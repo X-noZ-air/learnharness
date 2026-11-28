@@ -27,6 +27,7 @@ function fakePage(opts: { url?: string; setContentError?: Error; resetError?: Er
 			calls.push(`setContent ${html} ${options.waitUntil}`);
 			if (opts.setContentError) throw opts.setContentError;
 		},
+		$: async () => ({ contentFrame: async () => ({}), dispose: async () => {} }),
 		setRequestInterception: async (on: boolean) => {
 			calls.push(`interception ${on}`);
 		},
@@ -110,8 +111,8 @@ describe("isolated page request filter", () => {
 describe("loadIsolatedPage", () => {
 	it("writes the markup into about:blank with the filter on, never navigating to a file", async () => {
 		const fake = fakePage();
-		const cleanup = await loadIsolatedPage(fake.page, "<p>demo</p>");
-		assert.deepEqual(fake.calls, ["on request", "interception true", "setContent <p>demo</p> load"]);
+		const { cleanup } = await loadIsolatedPage(fake.page, "<p>demo</p>");
+		assert.deepEqual(fake.calls.slice(0, 2), ["on request", "interception true"]);
 		assert.ok(!fake.calls.some((call) => call.includes("file:")));
 		assert.deepEqual(fake.request("https://cdn.example/lib.js"), ["continue"]);
 		assert.deepEqual(fake.request("file:///etc/passwd"), ["abort accessdenied"]);
@@ -121,7 +122,7 @@ describe("loadIsolatedPage", () => {
 
 	it("cleanup removes the filter so the reused helper page is left as it was", async () => {
 		const fake = fakePage();
-		const cleanup = await loadIsolatedPage(fake.page, "<p>demo</p>");
+		const { cleanup } = await loadIsolatedPage(fake.page, "<p>demo</p>");
 		fake.calls.length = 0;
 		await cleanup();
 		assert.deepEqual(fake.calls, ["goto about:blank", "interception false", "off request"]);
@@ -132,7 +133,7 @@ describe("loadIsolatedPage", () => {
 
 	it("moves off any other document first, since setContent keeps the current origin", async () => {
 		const fake = fakePage({ url: "file:///tmp/previous.html" });
-		const cleanup = await loadIsolatedPage(fake.page, "<p>demo</p>");
+		const { cleanup } = await loadIsolatedPage(fake.page, "<p>demo</p>");
 		assert.deepEqual(fake.calls.slice(0, 3), ["on request", "interception true", "goto about:blank"]);
 		assert.ok(fake.calls.indexOf("goto about:blank") < fake.calls.findIndex((call) => call.startsWith("setContent")));
 		await cleanup();
@@ -147,7 +148,7 @@ describe("loadIsolatedPage", () => {
 
 	it("keeps guarding if retirement fails rather than releasing a live document", async () => {
 		const fake = fakePage({ resetError: new Error("reset failed") });
-		const cleanup = await loadIsolatedPage(fake.page, "<p>demo</p>");
+		const { cleanup } = await loadIsolatedPage(fake.page, "<p>demo</p>");
 		await assert.rejects(cleanup(), /Could not retire/);
 		assert.equal(fake.handlers.size, 1);
 		assert.deepEqual(fake.request("file:///canary"), ["abort accessdenied"]);

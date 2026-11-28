@@ -85,6 +85,7 @@ function lifecycleFixture() {
 		});
 		const page = Object.assign(new EventEmitter(), {
 			target: () => ({ type: () => "page" }), url: () => "about:blank",
+			$: async () => ({ contentFrame: async () => ({}), dispose: async () => {} }),
 			setRequestInterception: async (enabled: boolean) => { guarded = enabled; },
 			setContent: async () => {
 				assert.equal(owner.alive, true);

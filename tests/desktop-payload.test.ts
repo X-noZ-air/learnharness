@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import { getFileMatchers } from "app-builder-lib/out/fileMatcher.js";
 import { getConfig } from "app-builder-lib/out/util/config/config.js";
 import { createPluginHost } from "../src/server/plugin-host.ts";
 import { createPluginSmokeFixture } from "../scripts/smoke-plugin-runtime.mjs";
@@ -14,6 +15,9 @@ import { seedAuthoringReferenceFixture } from "./helpers/plugin-authoring-fixtur
 const source = fs.readFileSync(new URL("../scripts/build-server.mjs", import.meta.url), "utf8");
 const STANDALONE = path.join(".next", "standalone");
 const PROMPT = path.join("src", "agent", "system-prompt.md");
+const { copyFiles } = createRequire(import.meta.url)("app-builder-lib/out/fileMatcher.js") as {
+	copyFiles(matchers: ReturnType<typeof getFileMatchers>, transformer: null): Promise<unknown>;
+};
 const AUTHORING_DOCS = [
 	"plugin-authoring.md", "plugin-architecture.md", "plugin-question-contract.md",
 	"plugin-problem-contract.md", "plugin-session-extension-contract.md", "plugin-tree-contract.md",
@@ -172,7 +176,7 @@ describe("desktop standalone payload", () => {
 	});
 
 	it("refuses to build a payload without the browser helper app", () => {
-		for (const file of ["electron/main.cjs", "electron/browser-service-readiness.cjs"]) {
+		for (const file of ["electron/main.cjs", "electron/browser-service-readiness.cjs", path.join(STANDALONE, "package.json")]) {
 			withPayload(({ root, run }) => {
 				fs.rmSync(path.join(root, file));
 				const result = run();
@@ -182,13 +186,45 @@ describe("desktop standalone payload", () => {
 		}
 	});
 
+	it("ships relocatable Electron framework links", { skip: process.platform === "win32" }, () => {
+		withPayload(({ root, write, run }) => {
+			const framework = path.join("node_modules", "electron", "dist", "Electron.app", "Contents", "Frameworks", "Electron Framework.framework");
+			write(path.join(framework, "Versions", "A", "Electron Framework"), "framework");
+			fs.symlinkSync("A", path.join(root, framework, "Versions", "Current"), "dir");
+			fs.symlinkSync("Versions/Current/Electron Framework", path.join(root, framework, "Electron Framework"));
+			const result = run();
+			assert.equal(result.status, 0, String(result.stderr));
+			fs.rmSync(path.join(root, framework), { recursive: true });
+			const shipped = path.join(root, STANDALONE, framework);
+			assert.equal(fs.readlinkSync(path.join(shipped, "Versions", "Current")), "A");
+			assert.equal(fs.readFileSync(path.join(shipped, "Electron Framework"), "utf8"), "framework");
+		});
+	});
+
 	it("keeps the Electron runtime out of the packaged desktop app", async () => {
 		const config = await getConfig(path.resolve(import.meta.dirname, ".."), "electron-builder.yml", null);
-		const resources = config.extraResources;
-		assert.ok(Array.isArray(resources));
-		const server = resources.find(entry => typeof entry !== "string" && entry.from === ".next" && entry.to === "server");
-		assert.ok(server && typeof server !== "string" && Array.isArray(server.filter));
-		assert.ok(server.filter.includes("!standalone/node_modules/electron/**"));
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-extra-resources-"));
+		try {
+			const runtime = path.join("node_modules", "electron", "dist", "electron");
+			for (const file of [path.join(STANDALONE, runtime), path.join(STANDALONE, "server.js"), "docs/compaction-accounting.md", "electron/server-title-guard.cjs"]) {
+				const target = path.join(root, file);
+				fs.mkdirSync(path.dirname(target), { recursive: true });
+				fs.writeFileSync(target, file);
+			}
+			for (const platform of ["linux", "mac", "win"] as const) {
+				const resources = path.join(root, "dist", platform);
+				const matchers = getFileMatchers(config, "extraResources", resources, {
+					macroExpander: pattern => pattern,
+					customBuildOptions: config[platform] ?? {},
+					globalOutDir: path.join(root, "dist"),
+					defaultSrc: root,
+				});
+				await copyFiles(matchers, null);
+				const server = path.join(resources, "server", "standalone");
+				assert.ok(fs.existsSync(path.join(server, "server.js")), platform);
+				assert.ok(!fs.existsSync(path.join(server, runtime)), platform);
+			}
+		} finally { fs.rmSync(root, { recursive: true, force: true }); }
 	});
 
 	it("ships complete authoring docs with self-contained relative links and heading anchors", () => {

@@ -134,9 +134,7 @@ for (const extra of ["plugins", "dist"]) {
 			}
 		}
 		const manifestPath = path.join(STANDALONE, "package.json");
-		const manifest = exists(manifestPath)
-			? JSON.parse(fs.readFileSync(manifestPath, "utf8"))
-			: { type: appManifest.type };
+		const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 		const appDir = path.join(STANDALONE, "electron");
 		fs.rmSync(appDir, { recursive: true, force: true });
 		fs.mkdirSync(appDir);
@@ -149,7 +147,9 @@ for (const extra of ["plugins", "dist"]) {
 	fs.rmSync(to, { recursive: true, force: true });
 	fs.mkdirSync(to, { recursive: true });
 	for (const entry of ["package.json", "path.txt", "LICENSE", "dist"]) {
-		if (exists(path.join(from, entry))) copyTree(path.join(from, entry), path.join(to, entry));
+		if (exists(path.join(from, entry))) {
+			fs.cpSync(path.join(from, entry), path.join(to, entry), { recursive: true, verbatimSymlinks: true });
+		}
 	}
 	console.log("[build-server] shipped the browser helper runtime: node_modules/electron");
 }

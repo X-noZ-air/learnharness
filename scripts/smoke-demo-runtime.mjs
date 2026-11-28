@@ -3,7 +3,7 @@
  * also drive the packaged app's own --browser-service (never system Chrome).
  * No server, model, keys, installed app UI, or production diagnostic route needed.
  *
- * node scripts/smoke-demo-runtime.mjs --standalone <dir> --runtime <electron binary> [--browser]
+ * node scripts/smoke-demo-runtime.mjs --standalone <dir> [--runtime <electron binary> --browser | --standalone-browser]
  * --runtime defaults to host Node for the import-only gate.
  */
 import assert from "node:assert/strict";
@@ -47,13 +47,24 @@ export function formatProbeError(error, depth = 0) {
 	return lines.join("\n");
 }
 
-export function verifyDemoRuntime(standalone, runtime = process.execPath, browser = false) {
+export function verifyDemoRuntime(standalone, runtime = process.execPath, browserFlag = undefined) {
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-demo-runtime-"));
 	try {
 		fs.writeFileSync(path.join(home, "auth.json"), "{}\n", { mode: 0o600 });
-		const result = spawnSync(runtime, [fileURLToPath(import.meta.url), "--probe", path.resolve(standalone), ...(browser ? ["--browser"] : [])], {
+		let payload = path.resolve(standalone);
+		const env = probeEnv(process.env, home);
+		if (browserFlag === "--standalone-browser") {
+			const isolated = path.join(home, "standalone");
+			fs.cpSync(payload, isolated, { recursive: true, verbatimSymlinks: true });
+			payload = isolated;
+			delete env.DISPLAY;
+			delete env.WAYLAND_DISPLAY;
+		} else {
+			env.ELECTRON_RUN_AS_NODE = "1";
+		}
+		const result = spawnSync(runtime, [fileURLToPath(import.meta.url), "--probe", payload, ...(browserFlag ? [browserFlag] : [])], {
 			cwd: home,
-			env: { ...probeEnv(process.env, home), ELECTRON_RUN_AS_NODE: "1" },
+			env,
 			encoding: "utf8", timeout: 60_000, maxBuffer: 128 * 1024,
 		});
 		if (result.status !== 0 || result.error) {
@@ -139,14 +150,31 @@ export async function stopBrowserService(helper) {
 	}
 }
 
-async function browserProbe(puppeteer) {
-	assert.ok(process.versions.electron, "--browser requires a packaged Electron --runtime binary");
+async function browserProbe(puppeteer, standalone) {
 	const home = process.env.HOME;
 	const env = { ...process.env };
 	delete env.ELECTRON_RUN_AS_NODE;
 	delete env.LH_DEV_URL;
-	const helper = spawn(process.execPath, [
-		"--browser-service", `--user-data-dir=${path.join(home, "browser-profile")}`,
+	const { tsImport } = await import("tsx/esm/api");
+	const { findElectronRuntime, helperSwitches, loadIsolatedPage, runDemoOnPage } = await tsImport("../src/agent/subagents/headless.ts", import.meta.url);
+	let binary = process.execPath;
+	const args = [];
+	if (standalone) {
+		assert.equal(process.versions.electron, undefined, "--standalone-browser requires plain Node");
+		assert.equal(env.DISPLAY, undefined);
+		assert.equal(env.WAYLAND_DISPLAY, undefined);
+		const runtime = findElectronRuntime(standalone);
+		assert.equal(runtime?.appDir, standalone, "Electron runtime must come from the isolated payload");
+		const binaryPath = path.relative(fs.realpathSync(standalone), fs.realpathSync(runtime.binary));
+		assert.ok(!path.isAbsolute(binaryPath) && !binaryPath.startsWith(`..${path.sep}`), "Electron binary escaped the isolated payload");
+		binary = runtime.binary;
+		args.push(runtime.appDir, "--browser-service", ...helperSwitches());
+	} else {
+		assert.ok(process.versions.electron, "--browser requires a packaged Electron --runtime binary");
+		args.push("--browser-service");
+	}
+	const helper = spawn(binary, [
+		...args, `--user-data-dir=${path.join(home, "browser-profile")}`,
 		"--disable-background-networking", "--disable-component-update", "--no-proxy-server",
 		// Hosted Linux runners disallow Chromium's unprivileged sandbox.
 		...(process.platform === "linux" ? ["--no-sandbox"] : []),
@@ -177,19 +205,15 @@ async function browserProbe(puppeteer) {
 		page.on("console", (msg) => { if (msg.type() === "error") failures.push(msg.text()); });
 		page.on("pageerror", (err) => failures.push(String(err)));
 		page.on("requestfailed", (req) => failures.push(`failed request: ${req.url()}`));
-		// Import the actual production functions, not an independently implemented
-		// isolation recipe. Payload-only import tracing was checked separately.
-		const { tsImport } = await import("tsx/esm/api");
-		const { loadIsolatedPage, runDemoOnPage } = await tsImport("../src/agent/subagents/headless.ts", import.meta.url);
-		const cleanup = await loadIsolatedPage(page, '<!doctype html><meta charset="utf-8"><button id="increment">Increment</button><output id="count">0</output><script>document.querySelector("#increment").onclick = () => { document.querySelector("#count").textContent = "1"; };</script>');
-		assert.equal(await page.$eval("#count", (element) => element.textContent), "0");
-		await page.click("#increment");
-		assert.equal(await page.$eval("#count", (element) => element.textContent), "1");
+		const { frame, cleanup } = await loadIsolatedPage(page, '<!doctype html><meta charset="utf-8"><button id="increment">Increment</button><output id="count">0</output><script>document.querySelector("#increment").onclick = () => { document.querySelector("#count").textContent = "1"; };</script>');
+		assert.equal(await frame.$eval("#count", (element) => element.textContent), "0");
+		await frame.click("#increment");
+		assert.equal(await frame.$eval("#count", (element) => element.textContent), "1");
 		assert.deepEqual(failures, [], "demo console/page/network errors");
 		// A demo must not be able to read local files.
 		const canary = path.join(home, "canary.txt");
 		fs.writeFileSync(canary, "lh-demo-canary\n");
-		const leaked = await page.evaluate(async (url) => {
+		const leaked = await frame.evaluate(async (url) => {
 			let fetchAttempted = false, xhrAttempted = false;
 			const viaFetch = async () => { fetchAttempted = true; try { return (await (await fetch(url)).text()).includes("lh-demo-canary"); } catch { return false; } };
 			const viaXhr = () => { xhrAttempted = true; try { const xhr = new XMLHttpRequest(); xhr.open("GET", url, false); xhr.send(); return xhr.responseText.includes("lh-demo-canary"); } catch { return false; } };
@@ -200,7 +224,7 @@ async function browserProbe(puppeteer) {
 		failures.length = 0; // the blocked reads above log expected errors
 		await cleanup();
 		assert.equal(page.url(), "about:blank");
-		assert.equal(await page.$("#increment"), null, "page state was not cleared");
+		assert.equal(await page.$("iframe"), null, "demo frame was not cleared");
 		assert.deepEqual(failures, [], "page reset console/page/network errors");
 		const listeners = ["request", "console", "pageerror", "requestfailed"].map(event => page.listenerCount(event));
 		let privateRequests = 0;
@@ -211,6 +235,7 @@ async function browserProbe(puppeteer) {
 		});
 		await new Promise(resolve => privateFixture.listen(0, "127.0.0.1", resolve));
 		try {
+			process.env.PORT = String(privateFixture.address().port);
 			const fixtureScript = `data:text/javascript;base64,${Buffer.from("window.ownedDependency = 42;").toString("base64")}`;
 			const good = () => runDemoOnPage(page, `<script src="${fixtureScript}"></script><button id="owned">owned</button>`, {
 				settleMs: 20, probe: '({ origin: location.origin, dependency: window.ownedDependency, button: !!document.querySelector("#owned"), previous: typeof window.previous })',
@@ -226,6 +251,11 @@ async function browserProbe(puppeteer) {
 			assert.equal(privateRun.probeResult, "blocked");
 			assert.equal(privateRun.ok, false);
 			assert.ok(privateRun.failedRequests.some(value => value.startsWith(navigationURL)));
+			const popupRun = await runDemoOnPage(page,
+				`<a id="new-window" target="_blank" href="${navigationURL}">Open</a><script>window.popupBlocked = window.open(${JSON.stringify(navigationURL)}) === null; document.querySelector("#new-window").click();</script>`,
+				{ settleMs: 20, probe: "window.popupBlocked" });
+			assert.equal(popupRun.probeResult, true);
+			assert.equal((await browser.pages()).length, pages.length, "the demo must not create another page");
 			assert.equal(privateRequests, 0, "demo requests must never reach the private fixture");
 			const broken = await runDemoOnPage(page, '<script>window.previous = 1; console.error("owned console failure"); throw new Error("owned page failure")</script>', { settleMs: 20, probe: '(() => { throw new Error("owned probe failure") })()' });
 			assert.equal(broken.ok, false);
@@ -246,7 +276,7 @@ async function browserProbe(puppeteer) {
 		failed = true;
 		throw new Error(`browser-service probe failed at local CDP/browser interaction\n--- browser-service output ---\n${output}\n${errors}`, { cause: err });
 	} finally {
-		browser?.disconnect();
+		await browser?.disconnect();
 		try {
 			const { code, signal, requested } = await stopBrowserService(helper);
 			if (requested) console.log(`[smoke-demo-runtime] observed helper exit after requested IPC disconnect: code=${code}, signal=${signal} (no resident helper)`);
@@ -268,6 +298,7 @@ async function main() {
 		const { puppeteer, hooks } = await importPayload(args[1]);
 		hooks.deregister();
 		if (args.includes("--browser")) await browserProbe(puppeteer);
+		if (args.includes("--standalone-browser")) await browserProbe(puppeteer, args[1]);
 		return;
 	}
 	const value = (name, fallback) => {
@@ -276,7 +307,8 @@ async function main() {
 		assert.ok(args[index + 1] && !args[index + 1].startsWith("--"), `${name} requires a path`);
 		return path.resolve(args[index + 1]);
 	};
-	verifyDemoRuntime(value("--standalone", path.resolve(import.meta.dirname, "../.next/standalone")), value("--runtime", process.execPath), args.includes("--browser"));
+	const browserFlag = args.find(arg => arg === "--browser" || arg === "--standalone-browser");
+	verifyDemoRuntime(value("--standalone", path.resolve(import.meta.dirname, "../.next/standalone")), value("--runtime", process.execPath), browserFlag);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -435,7 +435,7 @@ export function isIsolatedPageRequestAllowed(url: string): boolean {
 
 type IsolatedPage = Pick<
 	import("puppeteer-core").Page,
-	"url" | "goto" | "setContent" | "setRequestInterception" | "on" | "off"
+	"url" | "goto" | "setContent" | "setRequestInterception" | "on" | "off" | "$"
 >;
 
 class IsolatedPageCleanupError extends Error {}
@@ -443,7 +443,7 @@ class IsolatedPageCleanupError extends Error {}
 /** Load untrusted markup in memory with the request filter on. Cleanup first
  * retires the document under that same guard, then disables interception.
  * If retirement fails, leave the guard installed and discard the helper. */
-export async function loadIsolatedPage(page: IsolatedPage, html: string): Promise<() => Promise<void>> {
+export async function loadIsolatedPage(page: IsolatedPage, html: string) {
 	const onRequest = (request: import("puppeteer-core").HTTPRequest) => {
 		const decision = isIsolatedPageRequestAllowed(request.url()) ? request.continue() : request.abort("accessdenied");
 		void decision.catch(() => {});
@@ -463,8 +463,15 @@ export async function loadIsolatedPage(page: IsolatedPage, html: string): Promis
 		await page.setRequestInterception(true);
 		// setContent retains the current origin; reset under the guard first.
 		if (page.url() !== "about:blank") await page.goto("about:blank", { timeout: 5_000 });
-		await page.setContent(html, { waitUntil: "load", timeout: 30_000 });
-		return cleanup;
+		const srcdoc = html.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
+		await page.setContent(`<!doctype html><iframe sandbox="allow-scripts" style="position:fixed;inset:0;width:100%;height:100%;border:0" srcdoc="${srcdoc}"></iframe>`, { waitUntil: "load", timeout: 30_000 });
+		const iframe = await page.$("iframe");
+		if (!iframe) throw new Error("Demo frame is unavailable");
+		try {
+			return { frame: await iframe.contentFrame(), cleanup };
+		} finally {
+			await iframe.dispose();
+		}
 	} catch (err) {
 		await cleanup();
 		throw err;
@@ -498,11 +505,12 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 	try {
 		let cleanup: (() => Promise<void>) | undefined;
 		try {
-			cleanup = await loadIsolatedPage(page, html);
+			const isolated = await loadIsolatedPage(page, html);
+			cleanup = isolated.cleanup;
 			await new Promise((resolve) => setTimeout(resolve, settleMs));
 			if (opts.probe) {
 				try {
-					probeResult = await page.evaluate(opts.probe);
+					probeResult = await isolated.frame.evaluate(opts.probe);
 				} catch (err) {
 					pageErrors.push(`probe failed: ${err instanceof Error ? err.message : String(err)}`);
 				}

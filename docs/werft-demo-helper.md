@@ -21,7 +21,7 @@ profile learnharness-electron /home/janko/.local/share/learnharness/releases/*/n
 }
 ```
 
-AppArmor matches the resolved path of the binary. If `releases/` is a symlink to another disk (for example `/data`), use the real location instead, or list both: `/{home/janko/.local/share,data/learnharness}/learnharness/releases/*/node_modules/electron/dist/electron` is one alternation pattern, and a second profile line is also fine.
+AppArmor matches the resolved path of the binary. If releases resolve under `/data/learnharness/releases`, use `/data/learnharness/releases/*/node_modules/electron/dist/electron` as the profile attachment path.
 
 ## Install (once per host, as root)
 

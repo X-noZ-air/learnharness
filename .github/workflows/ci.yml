@@ -134,4 +134,7 @@ jobs:
       - name: Maintenance dismissal browser smoke test
         run: node scripts/smoke-maintenance-dismissals.mjs
       - run: node scripts/build-server.mjs
+      - name: Standalone demo browser under plain Node
+        if: runner.os == 'Linux'
+        run: node scripts/smoke-demo-runtime.mjs --standalone-browser
       - run: node scripts/smoke-server.mjs --electron
