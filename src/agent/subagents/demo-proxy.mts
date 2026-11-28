@@ -107,6 +107,9 @@ export async function demoProxySwitches(): Promise<string[]> {
 					if (response.headersSent) response.destroy();
 					else response.writeHead(502).end();
 				});
+				remote.once("close", () => {
+					if (!response.headersSent && !response.destroyed) response.writeHead(502).end();
+				});
 				response.once("close", () => remote.destroy());
 				incoming.pipe(remote);
 			} catch {
