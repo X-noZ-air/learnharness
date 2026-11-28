@@ -80,17 +80,15 @@ describe("browser-service helper (pure halves)", () => {
 		assert.ok(text.length < 450);
 	});
 
-	it("starts the Linux helper on the headless display backend, sandboxed unless the operator opts out", () => {
-		assert.deepEqual(helperSwitches({}, "linux"), ["--ozone-platform=headless"]);
-		assert.deepEqual(helperSwitches({ LH_BROWSER_NO_SANDBOX: "0" }, "linux"), ["--ozone-platform=headless"]);
-		assert.deepEqual(helperSwitches({ LH_BROWSER_NO_SANDBOX: "1" }, "linux"), ["--ozone-platform=headless", "--no-sandbox"]);
-		assert.deepEqual(helperSwitches({ LH_BROWSER_NO_SANDBOX: "1" }, "darwin"), []);
-		assert.deepEqual(helperSwitches({}, "win32"), []);
+	it("starts the Linux helper on the headless display backend and never switches its sandbox off", () => {
+		assert.deepEqual(helperSwitches("linux"), ["--ozone-platform=headless"]);
+		assert.deepEqual(helperSwitches("darwin"), []);
+		assert.deepEqual(helperSwitches("win32"), []);
 	});
 
 	it("explains how to proceed when the Chromium sandbox is what failed", () => {
 		const text = describeBrowserServiceFailure("exited (SIGTRAP)", "FATAL: The SUID sandbox helper binary was found, but is not configured correctly.");
-		assert.match(text, /LH_BROWSER_NO_SANDBOX=1/);
-		assert.doesNotMatch(describeBrowserServiceFailure("exited (code 1)", "libnss3.so missing"), /NO_SANDBOX/);
+		assert.match(text, /docs\/werft-demo-helper\.md/);
+		assert.doesNotMatch(describeBrowserServiceFailure("exited (code 1)", "libnss3.so missing"), /AppArmor/);
 	});
 });

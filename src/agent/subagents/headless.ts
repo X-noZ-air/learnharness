@@ -190,20 +190,13 @@ export function findElectronRuntime(startDir: string): ElectronRuntime | null {
 	}
 }
 
-/** Operator opt-in: run the Linux helper without Chromium's process sandbox.
- *  Off by default. A hardened host (AppArmor's unprivileged-userns rule, a
- *  non-setuid chrome-sandbox) can make the sandbox unusable for a plain
- *  Electron binary, and Electron then aborts instead of running unsandboxed. */
-export const NO_SANDBOX_ENV = "LH_BROWSER_NO_SANDBOX";
-
 /** Command-line switches for the helper (pure; exported for tests). On Linux
  *  the helper owns only a hidden window, so it runs on Chromium's headless
  *  display backend: a server has no X/Wayland session, and without this
- *  Electron exits at startup with "Missing X server or $DISPLAY". The operator
- *  opt-out of the process sandbox is explicit, never inferred. */
-export function helperSwitches(env: Record<string, string | undefined> = process.env, platform: string = process.platform): string[] {
-	if (platform !== "linux") return [];
-	return ["--ozone-platform=headless", ...(env[NO_SANDBOX_ENV] === "1" ? ["--no-sandbox"] : [])];
+ *  Electron exits at startup with "Missing X server or $DISPLAY". The process
+ *  sandbox is never switched off here. */
+export function helperSwitches(platform: string = process.platform): string[] {
+	return platform === "linux" ? ["--ozone-platform=headless"] : [];
 }
 
 /** The helper runtime. Inside the packaged app the server runs under
@@ -244,7 +237,7 @@ let browserServiceFailure: string | null = null;
 export function describeBrowserServiceFailure(what: string, stderr: string): string {
 	const tail = stderr.trim().split(/\r?\n/).slice(-3).join(" | ").slice(-400);
 	const hint = /sandbox/i.test(tail)
-		? ` — the Chromium sandbox is unavailable to this process; allow it on the host, or set ${NO_SANDBOX_ENV}=1 to run the helper unsandboxed (only on a single-user server you trust)`
+		? " — the Chromium sandbox is unavailable to this process: the host must allow it for the Electron runtime (docs/werft-demo-helper.md, AppArmor)"
 		: "";
 	return (tail ? `${what} (${tail})` : what) + hint;
 }

@@ -108,3 +108,7 @@ Replay uses a separate state branch, posts checks in the fork, and skips release
 dispatch. Re-run the same inputs to verify that no extra pull request is opened.
 After recording results, close any outstanding test pull requests and remove
 the temporary ruleset, test branches, and test state refs.
+
+## Host setup for demos
+
+Demos need a browser helper that the standalone ships. The host must allow its sandbox once: see [Demo browser helper on the Werft](werft-demo-helper.md).
