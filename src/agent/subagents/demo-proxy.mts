@@ -93,7 +93,11 @@ export async function demoProxySwitches(): Promise<string[]> {
 					method: incoming.method, headers: { ...forwardHeaders(incoming.headers), host: url.host }, agent: false,
 				}, (result) => {
 					try {
-						response.writeHead(result.statusCode ?? 502, forwardHeaders(result.headers));
+						const status = result.statusCode;
+						if (status === undefined || status < 200 || status > 599) {
+							throw new Error("Invalid final HTTP status");
+						}
+						response.writeHead(status, forwardHeaders(result.headers));
 					} catch {
 						result.destroy();
 						response.writeHead(502).end();
