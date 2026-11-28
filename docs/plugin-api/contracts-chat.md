@@ -291,11 +291,10 @@ version?: number;
 
 Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
 
-Per-session model and thinking choices for native conversation agents.
-Each absent field falls back independently to the strong model slot; no
-configured model means conversation work is unavailable. Choices resolve
-when composing a turn, not midway through an active request. Background
-worker roles use their own model resolution.
+Per-session model choices for native conversation agents.
+Model and thinking fall back independently to the strong slot. Conversation
+work requires a resolved model. Choices resolve when composing a turn and
+stay fixed during that request. Background worker roles resolve separately.
 
 ```ts
 export interface ChatSettings {
@@ -304,6 +303,7 @@ export interface ChatSettings {
         id: string;
     };
     thinkingLevel?: ThinkingLevel;
+    fastMode?: boolean;
 }
 ```
 
@@ -313,6 +313,7 @@ export interface ChatSettings {
 - [model.provider](#chatsettings-modelprovider)
 - [model.id](#chatsettings-modelid)
 - [thinkingLevel](#chatsettings-thinkinglevel)
+- [fastMode](#chatsettings-fastmode)
 
 ### ChatSettings model
 
@@ -344,6 +345,16 @@ pi thinking level — must be in the chosen model's supported list
 
 ```ts
 thinkingLevel?: ThinkingLevel;
+```
+
+### ChatSettings fastMode
+
+Opt in to the priority tier for supported foreground ChatGPT replies in
+the main conversation. An absent preference reads as off even when the
+session inherits its model from Strong.
+
+```ts
+fastMode?: boolean;
 ```
 
 ## ChatSummary
@@ -450,7 +461,7 @@ pendingProblem: boolean;
 
 ### ChatSummary settings
 
-Saved per-session model/thinking choices included in the list payload.
+Saved session settings included in the list payload.
 
 ```ts
 settings?: ChatSettings;
