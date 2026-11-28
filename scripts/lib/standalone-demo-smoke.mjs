@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
@@ -68,7 +69,7 @@ async function run(root, mode) {
 			if (functions.includes("write_demo")) {
 				const lastResult = JSON.stringify(body.messages.findLast(message => message.role === "tool") ?? {});
 				if (builderTurn === 2) assert.match(lastResult, /fixture network checks executed/);
-				if (builderTurn === 4) assert.match(lastResult, /Probe result: 42/);
+				if (builderTurn === 4) assert.match(lastResult, /Probe result: \[42,true\]/);
 				action = steps[builderTurn++];
 			} else if (functions.includes("probe_done")) {
 				if (!probeDispatched) {
@@ -95,6 +96,17 @@ async function run(root, mode) {
 			res.writeHead(400).end("Invalid demo fixture exchange");
 		}
 	});
+	provider.on("upgrade", (req, socket) => {
+		const key = req.headers["sec-websocket-key"];
+		if (req.url !== "/fixture-ws" || typeof key !== "string") {
+			socket.destroy();
+			return;
+		}
+		const accept = createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+		socket.on("error", () => socket.destroy());
+		socket.once("data", () => socket.end(Buffer.from([0x88, 0x00])));
+		socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+	});
 
 	try {
 		const port = await listen(probe);
@@ -104,7 +116,15 @@ async function run(root, mode) {
 		await once(udp, "listening");
 		udpBound = true;
 		const providerPort = await listen(provider);
-		goodHtml = `<script src="http://${dependencyHost}:${providerPort}/fixture.js"></script><p>Standalone fixture</p>`;
+		const dependencyAuthority = `${dependencyHost}:${providerPort}`;
+		goodHtml = `<script src="http://${dependencyAuthority}/fixture.js"></script><script>
+			window.fixtureSocketOpened = new Promise(resolve => {
+				const socket = new WebSocket("ws://${dependencyAuthority}/fixture-ws");
+				const timeout = setTimeout(() => { socket.close(); resolve(false); }, 3000);
+				socket.onerror = () => { clearTimeout(timeout); resolve(false); };
+				socket.onopen = () => { clearTimeout(timeout); socket.close(); resolve(true); };
+			});
+		</script><p>Standalone fixture</p>`;
 		steps = [
 			["write_demo", { html: `<script>
 				window.networkChecks = (async () => {
@@ -127,13 +147,16 @@ async function run(root, mode) {
 			</script>` }],
 			["run_demo", { probe: "window.networkChecks" }],
 			["write_demo", { html: goodHtml }],
-			["run_demo", { probe: "window.fixtureDependency" }],
+			["run_demo", { probe: "(async () => [window.fixtureDependency, await window.fixtureSocketOpened])()" }],
 		];
 		const preload = path.join(home, "demo-smoke-preload.cjs");
 		writeFileSync(preload, `
 			const net = require("node:net");
 			const emit = net.Server.prototype.emit;
 			net.Server.prototype.emit = function (event, ...args) {
+				if (event === "connect" && args[0]?.url === ${JSON.stringify(dependencyAuthority)}) {
+					console.log("demo-smoke-proxy-connect:" + args[0].url);
+				}
 				if (event === "connection" && args[0]?.localPort === ${port}) {
 					if (args[0].remoteAddress === ${JSON.stringify(apiClientAddress)}) {
 						console.log("demo-smoke-app-listener observed the fixture API client");
@@ -208,11 +231,12 @@ async function run(root, mode) {
 		assert.equal(job.result?.tested, true);
 		assert.equal(job.result?.html, goodHtml);
 		assert.ok(builderTurn >= 4 && dependencyHits > 0, "demo must load the HTTP dependency through the proxy");
+		assert.ok(log.includes(`demo-smoke-proxy-connect:${dependencyAuthority}`), "the permitted WebSocket must open through CONNECT");
 		assert.ok(log.includes("demo-smoke-app-listener"), "TCP observer must see the fixture's API client");
 		assert.equal(existsSync(unexpectedConnection), false, "the app listener received an unexpected TCP connection");
 		assert.equal(udpHits, 0, "private WebRTC target received a datagram");
 		assert.ok(log.includes(`demo-smoke-browser:${mode}`), "expected browser did not launch");
-		console.log(`[smoke-demo-runtime] isolated demo job passed via ${mode}; permitted HTTP loaded, private TCP and UDP blocked`);
+		console.log(`[smoke-demo-runtime] isolated demo job passed via ${mode}; permitted HTTP loaded and WebSocket tunneled, private TCP and UDP blocked`);
 	} catch (error) {
 		throw new Error(`Standalone demo smoke (${mode}) failed:\n${log}`, { cause: error });
 	} finally {

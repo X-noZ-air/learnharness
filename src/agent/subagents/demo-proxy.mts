@@ -129,45 +129,6 @@ export async function demoProxySwitches(): Promise<string[]> {
 				client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
 			}
 		});
-		server.on("upgrade", async (incoming, client, head) => {
-			client.on("error", () => client.destroy());
-			try {
-				const url = new URL(incoming.url ?? "");
-				if (!["http:", "ws:"].includes(url.protocol) || incoming.method !== "GET" ||
-					incoming.headers.upgrade?.toLowerCase() !== "websocket") {
-					throw new Error("Unsupported proxy upgrade");
-				}
-				const upstream = await destination(url);
-				if (client.destroyed) return;
-				const handshake = request({
-					...upstream, path: url.pathname + url.search, method: "GET", agent: false,
-					headers: { ...forwardHeaders(incoming.headers), host: url.host, connection: "Upgrade", upgrade: "websocket" },
-				});
-				handshake.setTimeout(30_000, () => handshake.destroy());
-				handshake.once("error", () => client.destroy());
-				handshake.once("response", response => {
-					response.destroy();
-					client.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
-				});
-				client.once("close", () => handshake.destroy());
-				handshake.once("upgrade", (response, remote, upstreamHead) => {
-					remote.unref();
-					remote.on("error", () => client.destroy());
-					remote.once("close", () => client.destroy());
-					const headers = [];
-					for (let index = 0; index < response.rawHeaders.length; index += 2) {
-						headers.push(`${response.rawHeaders[index]}: ${response.rawHeaders[index + 1]}\r\n`);
-					}
-					client.write(`HTTP/1.1 101 Switching Protocols\r\n${headers.join("")}\r\n`);
-					if (upstreamHead.length) client.write(upstreamHead);
-					if (head.length) remote.write(head);
-					client.pipe(remote).pipe(client);
-				});
-				handshake.end();
-			} catch {
-				client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
-			}
-		});
 		server.on("connection", socket => socket.unref());
 		server.on("error", reject);
 		server.listen(0, "127.0.0.1", () => {
