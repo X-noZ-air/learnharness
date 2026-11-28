@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { syncBuiltinESMExports } from "node:module";
 import { setImmediate } from "node:timers/promises";
 import { it, mock } from "node:test";
@@ -76,8 +77,11 @@ function lifecycleFixture() {
 	const helpers: ReturnType<typeof makeHelper>[] = [];
 	function makeHelper(id: number) {
 		let liveDocument = false, guarded = false;
-		const owner = { alive: true, failRetirement: false, holdNextLoad: false, missingPage: false, disconnects: 0 };
+		const owner = { alive: true, failRetirement: false, holdNextLoad: false, missingPage: false };
+		const pipeInput = new PassThrough();
+		const pipeOutput = new PassThrough();
 		const proc = Object.assign(new EventEmitter(), {
+			stdio: [null, null, null, pipeInput, pipeOutput, null],
 			exitCode: null as number | null,
 			signalCode: null as NodeJS.Signals | null,
 			stdout: new EventEmitter(), stderr: new EventEmitter(),
@@ -99,14 +103,20 @@ function lifecycleFixture() {
 				liveDocument = false;
 			},
 		});
-		const browser = { pages: async () => {
-			if (!owner.alive) throw new Error(`dead helper ${id}: pages`);
-			return owner.missingPage ? [] : [page];
-		}, disconnect: async () => { owner.disconnects++; } } as unknown as Browser;
-		const handshake = () => proc.stdout.emit("data", Buffer.from(`BROWSER_SERVICE_CDP ${46000 + id}\n`));
-		return { id, owner, proc, page, browser, handshake, guarded: () => guarded };
+		const browser = Object.assign(new EventEmitter(), {
+			get connected() { return owner.alive; },
+			pages: async () => {
+				if (!owner.alive) throw new Error(`dead helper ${id}: pages`);
+				return owner.missingPage ? [] : [page];
+			},
+		});
+		const handshake = () => proc.emit("message", "browser-service-ready");
+		return { id, owner, proc, page, browser, handshake, pipeInput, pipeOutput, guarded: () => guarded };
 	}
-	mock.method(childProcess, "spawn", (() => {
+	mock.method(childProcess, "spawn", ((_binary: string, args: string[], options: { stdio: string[] }) => {
+		assert.ok(args.includes("--remote-debugging-pipe"));
+		assert.ok(!args.some(arg => arg.startsWith("--remote-debugging-port")));
+		assert.deepEqual(options.stdio.slice(3), ["pipe", "pipe", "ipc"]);
 		const helper = makeHelper(helpers.length + 1);
 		helpers.push(helper);
 		spawned.resolve();
@@ -114,16 +124,22 @@ function lifecycleFixture() {
 		return helper.proc;
 	}) as unknown as typeof childProcess.spawn);
 	syncBuiltinESMExports();
-	mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0]) => {
-		const id = Number(new URL(String(input)).port) - 46000;
-		if (!helpers[id - 1]?.owner.alive) throw new Error("Fixture CDP endpoint unavailable");
-		return new Response(JSON.stringify({ webSocketDebuggerUrl: `ws://owned.invalid/${id}` }));
-	});
 	mock.method(puppeteer, "connect", async (options: Parameters<typeof puppeteer.connect>[0]) => {
 		connections++;
-		const id = Number(new URL(options.browserWSEndpoint!).pathname.slice(1));
-		return helpers[id - 1]!.browser;
+		const helper = helpers.at(-1)!;
+		assert.ok(options.transport);
+		assert.equal(options.browserWSEndpoint, undefined);
+		const outgoing: Buffer[] = [];
+		helper.pipeInput.on("data", data => outgoing.push(data));
+		options.transport.send('{"id":1}');
+		assert.equal(Buffer.concat(outgoing).toString(), '{"id":1}\0');
+		const received = new Promise(resolve => { options.transport!.onmessage = resolve; });
+		helper.pipeOutput.write('{"id":1');
+		helper.pipeOutput.write('}\0');
+		assert.equal(await received, '{"id":1}');
+		return helper.browser as unknown as Browser;
 	});
+
 	return {
 		helpers, killed, spawned, heldLoad, releaseLoad, connections: () => connections,
 		pauseHandshake() { pauseHandshake = true; },
@@ -147,17 +163,17 @@ it("replaces a signal-terminated helper before the next demo connects", async ()
 	try {
 		assert.equal((await realHeadless.runDemo("<p>first</p>", { settleMs: 0 })).ok, true);
 		const original = fixture.helpers[0]!;
-		assert.equal(original.owner.disconnects, 1);
+		assert.equal(fixture.connections(), 1);
 		original.owner.alive = false;
 		original.proc.signalCode = "SIGKILL";
 		original.proc.emit("exit", null, "SIGKILL");
 		assert.equal((await realHeadless.runDemo("<p>next</p>", { settleMs: 0 })).ok, true);
 		assert.equal(fixture.helpers.length, 2);
-		assert.equal(fixture.helpers[1]!.owner.disconnects, 1);
+		assert.equal(fixture.connections(), 2);
 	} finally { fixture.dispose(); }
 });
 
-it("discards helpers with an unreachable endpoint or no page, and disconnects opened sessions", async () => {
+it("discards a disconnected pipe and replaces a helper with no page", async () => {
 	const fixture = lifecycleFixture();
 	mock.method(puppeteer, "launch", async () => { throw new Error("No fallback browser"); });
 	mock.method(console, "error", () => {});
@@ -165,15 +181,13 @@ it("discards helpers with an unreachable endpoint or no page, and disconnects op
 		const run = () => realHeadless.runDemo("<p>demo</p>", { settleMs: 0 });
 		assert.equal((await run()).ok, true);
 		const first = fixture.helpers[0]!;
-		first.owner.alive = false;
-		await assert.rejects(run(), /No browser available/);
+		first.browser.emit("disconnected");
 		assert.deepEqual(fixture.killed, [1]);
 		assert.equal((await run()).ok, true);
 		const second = fixture.helpers[1]!;
 		second.owner.missingPage = true;
 		await assert.rejects(run(), /No browser available/);
 		assert.deepEqual(fixture.killed, [1, 2]);
-		assert.equal(second.owner.disconnects, 2);
 		assert.equal((await run()).ok, true);
 	} finally { fixture.dispose(); }
 });
@@ -198,7 +212,7 @@ it("a queued production demo acquires a fresh helper after the active helper can
 		assert.match((failed as PromiseRejectedResult).reason.message, /Could not retire/);
 		assert.equal(next.status, "fulfilled", "queued work must not retain the killed Browser");
 		assert.equal((next as PromiseFulfilledResult<{ ok: boolean }>).value.ok, true);
-		assert.equal(acquiredWhileHeld, 2, "only warm and active jobs have connected");
+		assert.equal(acquiredWhileHeld, 1, "both jobs share the owned pipe");
 		assert.deepEqual(fixture.killed, [1]);
 		assert.equal(original.owner.alive, false, "the unretired original helper is discarded");
 		assert.equal(original.guarded(), true);

@@ -150,7 +150,7 @@ describe("desktop standalone payload", () => {
 			assert.equal(createRequire(import.meta.url).resolve(payload), path.join(payload, "electron", "main.cjs"));
 			assert.equal(JSON.parse(fs.readFileSync(path.join(payload, "package.json"), "utf8")).type, "commonjs");
 			assert.deepEqual(fs.readdirSync(path.join(payload, "electron")).sort(), [
-				"appearance-chrome.cjs", "attachment-picker.cjs", "browser-service-readiness.cjs",
+				"appearance-chrome.cjs", "attachment-picker.cjs",
 				"chatgpt-ipc.cjs", "chatgpt.cjs", "desktop-api.cjs", "main.cjs", "subscription-ipc.cjs",
 				"subscription-store.cjs", "subscriptions.cjs", "web-subscription-browser.cjs",
 			]);
@@ -176,7 +176,7 @@ describe("desktop standalone payload", () => {
 	});
 
 	it("refuses to build a payload without the browser helper app", () => {
-		for (const file of ["electron/main.cjs", "electron/browser-service-readiness.cjs", path.join(STANDALONE, "package.json")]) {
+		for (const file of ["electron/main.cjs", "electron/desktop-api.cjs", path.join(STANDALONE, "package.json")]) {
 			withPayload(({ root, run }) => {
 				fs.rmSync(path.join(root, file));
 				const result = run();

@@ -156,32 +156,20 @@ async function browserProbe(puppeteer) {
 	delete env.ELECTRON_RUN_AS_NODE;
 	delete env.LH_DEV_URL;
 	const { tsImport } = await import("tsx/esm/api");
-	const { loadIsolatedPage, runDemoOnPage } = await tsImport("../src/agent/subagents/demo-browser.mts", import.meta.url);
+	const { connectBrowserServicePipe, loadIsolatedPage, runDemoOnPage } = await tsImport("../src/agent/subagents/demo-browser.mts", import.meta.url);
 	assert.ok(process.versions.electron, "--browser requires a packaged Electron --runtime binary");
 	const helper = spawn(process.execPath, [
-		"--browser-service", `--user-data-dir=${path.join(home, "browser-profile")}`,
+		"--browser-service", "--remote-debugging-pipe", `--user-data-dir=${path.join(home, "browser-profile")}`,
 		"--disable-background-networking", "--disable-component-update", "--no-proxy-server",
 		// Hosted Linux runners disallow Chromium's unprivileged sandbox.
 		...(process.platform === "linux" ? ["--no-sandbox"] : []),
-	], { cwd: home, env, stdio: ["ignore", "pipe", "pipe", "ipc"] });
-	let output = "";
+	], { cwd: home, env, stdio: ["ignore", "ignore", "pipe", "pipe", "pipe", "ipc"] });
 	let errors = "";
 	helper.stderr.on("data", (chunk) => { errors = (errors + chunk).slice(-16_000); });
 	let browser;
 	let failed = false;
 	try {
-		const port = await new Promise((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Error("browser-service handshake timed out")), 15_000);
-			helper.once("error", (err) => { clearTimeout(timer); reject(err); });
-			helper.once("exit", (code) => { clearTimeout(timer); reject(new Error(`browser-service exited early: ${code}`)); });
-			helper.stdout.on("data", (chunk) => {
-				output = (output + chunk).slice(-16_000);
-				const match = output.match(/^BROWSER_SERVICE_CDP (\d+)\r?$/m);
-				if (match) { clearTimeout(timer); resolve(Number(match[1])); }
-			});
-		});
-		const info = await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5000) })).json();
-		browser = await puppeteer.connect({ browserWSEndpoint: info.webSocketDebuggerUrl, defaultViewport: null, protocolTimeout: 10_000 });
+		browser = await connectBrowserServicePipe(helper, puppeteer);
 		// Electron CDP has no Target.createTarget: use the helper's existing page.
 		const pages = await browser.pages();
 		const page = pages.find((candidate) => candidate.target().type() === "page");
@@ -259,9 +247,8 @@ async function browserProbe(puppeteer) {
 		console.log("[smoke-demo-runtime] production loader: opaque origin, file/private requests blocked, dependency/probe/error handling and guarded reuse passed");
 	} catch (err) {
 		failed = true;
-		throw new Error(`browser-service probe failed at local CDP/browser interaction\n--- browser-service output ---\n${output}\n${errors}`, { cause: err });
+		throw new Error(`browser-service probe failed at local CDP/browser interaction\n--- browser-service stderr ---\n${errors}`, { cause: err });
 	} finally {
-		await browser?.disconnect();
 		try {
 			const { code, signal, requested } = await stopBrowserService(helper);
 			if (requested) console.log(`[smoke-demo-runtime] observed helper exit after requested IPC disconnect: code=${code}, signal=${signal} (no resident helper)`);
@@ -273,6 +260,8 @@ async function browserProbe(puppeteer) {
 		} catch (error) {
 			if (!failed) throw error;
 			console.error(`[smoke-demo-runtime] cleanup also failed: ${formatProbeError(error)}`);
+		} finally {
+			await browser?.disconnect();
 		}
 	}
 }

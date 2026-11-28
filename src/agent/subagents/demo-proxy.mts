@@ -39,8 +39,7 @@ function isPublicAddress(address: string): boolean {
 
 export function isPublicDemoTarget(target: URL): boolean {
 	const host = normalizeDemoHost(target.hostname);
-	const port = Number(target.port || (target.protocol === "https:" ? 443 : 80));
-	if (!host || target.username || target.password || port === Number(process.env.PORT || 3000)) return false;
+	if (!host || target.username || target.password) return false;
 	if (host === "localhost" || host.endsWith(".localhost") || host === "localhost.localdomain") return false;
 	const serverHosts = [hostname(), process.env.HOSTNAME ?? "", ...(process.env.LH_ALLOWED_HOSTS ?? "").split(",")];
 	if (serverHosts.some(name => normalizeDemoHost(name) === host)) return false;

@@ -118,7 +118,7 @@ describe("isolated page request filter", () => {
 		}
 	});
 
-	it("rejects private addresses, app hosts and the app port", () => {
+	it("rejects private addresses and app hosts while allowing a public host on the app port", () => {
 		const originalHosts = process.env.LH_ALLOWED_HOSTS;
 		const originalPort = process.env.PORT;
 		process.env.LH_ALLOWED_HOSTS = "learning.example";
@@ -132,7 +132,7 @@ describe("isolated page request filter", () => {
 			]) {
 				assert.equal(isIsolatedPageRequestAllowed(`http://${host}/demo`), false, host);
 			}
-			assert.equal(isIsolatedPageRequestAllowed("https://example.com:49321/demo"), false);
+			assert.equal(isIsolatedPageRequestAllowed("https://example.com:49321/demo"), true);
 			assert.equal(isIsolatedPageRequestAllowed("https://example.com/demo"), true);
 		} finally {
 			if (originalHosts === undefined) delete process.env.LH_ALLOWED_HOSTS;

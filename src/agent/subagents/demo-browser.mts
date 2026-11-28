@@ -58,21 +58,6 @@ export function resolveChromeExecutablePath(): string | null {
 export const NO_CHROME_MESSAGE = "No browser available to test demos.";
 
 // ─── The app's own Chromium as a browser service (Wave E stage 3) ────────────
-// Demos execute JS and need a browser. PRIMARY: this very app's binary
-// spawned with --browser-service (main.cjs boots a hidden window with a CDP
-// port and prints "BROWSER_SERVICE_CDP <port>"). FALLBACK: system Chrome.
-// A Node IPC channel owns its lifetime: parent death/disconnect quits the
-// helper on every OS (Windows Electron stdin is synthetic EOF). No orphans.
-// PDFs and SVGs never come here (native now).
-
-/** Handshake line parser (pure; exported for tests). */
-export function parseBrowserServiceLine(line: string): number | null {
-	const m = line.match(/^BROWSER_SERVICE_CDP (\d+)$/);
-	if (!m) return null;
-	const port = Number(m[1]);
-	return port >= 1 && port <= 65535 ? port : null;
-}
-
 /** Spawn env sanitizer (pure; exported for tests): the helper must run as a
  *  FULL Electron app — ELECTRON_RUN_AS_NODE must not leak — and must not
  *  inherit the dev-shell userData redirect. */
@@ -129,7 +114,7 @@ export function helperSwitches(platform: string = process.platform): string[] {
  *  argument. A plain-Node server (dev, the browser-hosted Linux standalone)
  *  uses the Electron runtime beside its code. */
 export function browserServiceRuntime(): { binary: string; appArgs: string[] } | null {
-	if (process.versions.electron) return { binary: process.execPath, appArgs: ["--browser-service", ...helperSwitches()] };
+	if (process.versions.electron) return { binary: process.execPath, appArgs: ["--browser-service", "--remote-debugging-pipe", ...helperSwitches()] };
 	// The bundler may rewrite import.meta.url to a virtual path, so anchor on
 	// the running server first: a standalone's server.js chdirs into its own
 	// directory, and its entry script sits there.
@@ -141,7 +126,7 @@ export function browserServiceRuntime(): { binary: string; appArgs: string[] } |
 	}
 	for (const anchor of anchors) {
 		const runtime = anchor ? findElectronRuntime(anchor) : null;
-		if (runtime) return { binary: runtime.binary, appArgs: [runtime.appDir, "--browser-service", ...helperSwitches()] };
+		if (runtime) return { binary: runtime.binary, appArgs: [runtime.appDir, "--browser-service", "--remote-debugging-pipe", ...helperSwitches()] };
 	}
 	return null;
 }
@@ -152,14 +137,6 @@ export function browserServiceBinary(): string | null {
 }
 
 const BROWSER_SERVICE_TIMEOUT_MS = 15_000;
-let browserServiceProc: import("node:child_process").ChildProcess | null = null;
-
-function discardBrowserService(proc: NonNullable<typeof browserServiceProc>) {
-	if (browserServiceProc !== proc) return;
-	browserServiceProc = null;
-	proc.kill();
-}
-
 /** Bounded, single-line description of a failed helper start (pure; exported
  *  for tests). */
 export function describeBrowserServiceFailure(what: string, stderr: string): string {
@@ -175,78 +152,82 @@ type ConnectedBrowserService = {
 	proc: import("node:child_process").ChildProcess;
 };
 
-async function connectBrowserService(): Promise<ConnectedBrowserService | null> {
-	let port: number | null = null;
-	let proc = browserServiceProc;
+let browserService: ConnectedBrowserService | null = null;
 
-	if (proc && proc.exitCode === null && proc.signalCode === null) {
-		// Helper alive from a previous run — reuse its endpoint.
-		port = (proc as { __cdpPort?: number }).__cdpPort ?? null;
-	}
-	if (port === null) {
-		const runtime = browserServiceRuntime();
-		if (!runtime) return null;
-		const { spawn } = await import("node:child_process");
-		proc = spawn(runtime.binary, [...runtime.appArgs, ...await demoProxySwitches()], {
-			// Cast: the sanitizer is pure over a loose record; NODE_ENV is
-			// always present in a real process.env.
-			env: browserServiceSpawnEnv(process.env) as NodeJS.ProcessEnv,
-			stdio: ["ignore", "pipe", "pipe", "ipc"] as const,
-		});
-		browserServiceProc = proc;
-		const startingProc = proc;
-		startingProc.once("exit", () => {
-			if (browserServiceProc === startingProc) browserServiceProc = null;
-		});
-		let stderr = "";
-		startingProc.stderr?.on("data", (chunk: Buffer) => {
-			stderr = (stderr + chunk.toString("utf8")).slice(-4_000);
-		});
-		try {
-			port = await new Promise<number>((resolve, reject) => {
-				let buf = "";
-				const fail = (reason: string) => {
-					clearTimeout(timer);
-					reject(new Error(describeBrowserServiceFailure(reason, stderr)));
-				};
-				const timer = setTimeout(() => {
-					fail(`the browser helper did not announce its endpoint within ${BROWSER_SERVICE_TIMEOUT_MS / 1000}s`);
-				}, BROWSER_SERVICE_TIMEOUT_MS);
-				const onData = (chunk: Buffer) => {
-					buf += chunk.toString("utf8");
-					for (const line of buf.split("\n")) {
-						const endpoint = parseBrowserServiceLine(line);
-						if (endpoint === null) continue;
-						clearTimeout(timer);
-						startingProc.stdout!.off("data", onData);
-						resolve(endpoint);
-						break;
-					}
-				};
-				startingProc.stdout!.on("data", onData);
-				startingProc.once("error", (error) => fail(`the browser helper could not be started: ${error.message}`));
-				startingProc.once("close", (code, signal) => fail(`the browser helper exited during startup (${signal ?? `code ${code}`})`));
-			});
-		} catch (error) {
-			discardBrowserService(startingProc);
-			throw error;
-		}
-		(proc as { __cdpPort?: number }).__cdpPort = port;
-	}
+function discardBrowserService(helper: ConnectedBrowserService) {
+	if (browserService !== helper) return;
+	browserService = null;
+	helper.proc.kill();
+}
 
-	if (!proc) throw new Error("Browser helper process is unavailable");
+export async function connectBrowserServicePipe(
+	proc: import("node:child_process").ChildProcess,
+	puppeteer?: typeof import("puppeteer-core").default,
+): Promise<import("puppeteer-core").Browser> {
+	let stderr = "";
+	proc.stderr?.on("data", (chunk: Buffer) => {
+		stderr = (stderr + chunk.toString("utf8")).slice(-4_000);
+	});
+	await new Promise<void>((resolve, reject) => {
+		const cleanup = () => {
+			clearTimeout(timer);
+			proc.off("message", onMessage);
+			proc.off("close", onClose);
+		};
+		const fail = (reason: string) => {
+			cleanup();
+			reject(new Error(describeBrowserServiceFailure(reason, stderr)));
+		};
+		const onMessage = (message: unknown) => {
+			if (message !== "browser-service-ready") return;
+			cleanup();
+			resolve();
+		};
+		const onClose = (code: number | null, signal: string | null) =>
+			fail(`the browser helper exited during startup (${signal ?? `code ${code}`})`);
+		const timer = setTimeout(() => fail("the browser helper did not become ready"), BROWSER_SERVICE_TIMEOUT_MS);
+		proc.on("message", onMessage);
+		proc.once("close", onClose);
+		proc.once("error", error => fail(`the browser helper could not be started: ${error.message}`));
+	});
+
+	const { PipeTransport } = await import("puppeteer-core/internal/node/PipeTransport.js");
+	const pipeWrite = proc.stdio[3];
+	const pipeRead = proc.stdio[4];
+	if (!pipeWrite || !pipeRead || !("write" in pipeWrite) || !("read" in pipeRead)) {
+		throw new Error("Browser helper DevTools pipes are unavailable");
+	}
+	const transport = new PipeTransport(pipeWrite, pipeRead, () => undefined);
 	try {
-		const puppeteer = (await import("puppeteer-core")).default;
-		const version = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5_000) });
-		const info = (await version.json()) as { webSocketDebuggerUrl?: string };
-		if (!info.webSocketDebuggerUrl) throw new Error("Browser helper did not provide a DevTools endpoint");
-		const browser = await puppeteer.connect({
-			browserWSEndpoint: info.webSocketDebuggerUrl,
-			defaultViewport: null,
-		});
-		return { browser, proc };
+		const client = puppeteer ?? (await import("puppeteer-core")).default;
+		return await client.connect({ transport, defaultViewport: null, protocolTimeout: 10_000 });
 	} catch (error) {
-		discardBrowserService(proc);
+		transport.close();
+		throw new Error(describeBrowserServiceFailure(String(error), stderr), { cause: error });
+	}
+}
+
+async function connectBrowserService(): Promise<ConnectedBrowserService | null> {
+	if (browserService?.browser.connected && browserService.proc.exitCode === null && browserService.proc.signalCode === null) {
+		return browserService;
+	}
+	if (browserService) discardBrowserService(browserService);
+	const runtime = browserServiceRuntime();
+	if (!runtime) return null;
+	const { spawn } = await import("node:child_process");
+	const proc = spawn(runtime.binary, [...runtime.appArgs, ...await demoProxySwitches()], {
+		env: browserServiceSpawnEnv(process.env) as NodeJS.ProcessEnv,
+		stdio: ["ignore", "ignore", "pipe", "pipe", "pipe", "ipc"],
+	});
+	try {
+		const browser = await connectBrowserServicePipe(proc);
+		const helper = { browser, proc };
+		browserService = helper;
+		proc.once("exit", () => { if (browserService === helper) browserService = null; });
+		browser.once("disconnected", () => discardBrowserService(helper));
+		return helper;
+	} catch (error) {
+		proc.kill();
 		throw error;
 	}
 }
@@ -261,34 +242,23 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 	// system Chrome fallback) — deterministic across users, zero install.
 	const run = async (): Promise<{ value: T } | null> => {
 		let helper: ConnectedBrowserService | null = null;
+		let page: import("puppeteer-core").Page;
 		try {
-			let page: import("puppeteer-core").Page;
-			try {
-				helper = await connectBrowserService();
-				if (!helper) return null;
-				const target = (await helper.browser.pages()).find((p) => p.target().type() === "page");
-				if (!target) throw new Error("browser service: no page target");
-				page = target;
-			} catch (error) {
-				if (helper) discardBrowserService(helper.proc);
-				console.error("[demo] Browser helper startup failed", error);
-				return null;
-			}
-			try {
-				return { value: await fn(page) };
-			} catch (error) {
-				if (error instanceof IsolatedPageCleanupError) discardBrowserService(helper.proc);
-				throw error;
-			}
-		} finally {
-			if (helper) {
-				try {
-					await helper.browser.disconnect();
-				} catch (error) {
-					discardBrowserService(helper.proc);
-					console.error("[demo] Browser helper disconnect failed", error);
-				}
-			}
+			helper = await connectBrowserService();
+			if (!helper) return null;
+			const target = (await helper.browser.pages()).find((p) => p.target().type() === "page");
+			if (!target) throw new Error("browser service: no page target");
+			page = target;
+		} catch (error) {
+			if (helper) discardBrowserService(helper);
+			console.error("[demo] Browser helper startup failed", error);
+			return null;
+		}
+		try {
+			return { value: await fn(page) };
+		} catch (error) {
+			if (error instanceof IsolatedPageCleanupError) discardBrowserService(helper);
+			throw error;
 		}
 	};
 	const next = helperPageChain.then(run, run);
@@ -305,6 +275,7 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 			const executablePath = resolveChromeExecutablePath();
 			browser = await puppeteer.launch({
 				headless: true,
+				pipe: true,
 				...(executablePath ? { executablePath } : { channel: "chrome" as const }),
 				args: ["--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage", ...await demoProxySwitches()],
 			});

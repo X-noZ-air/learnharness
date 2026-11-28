@@ -123,7 +123,7 @@ for (const extra of ["plugins", "dist"]) {
 		const appManifest = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
 		if (appManifest.main !== "electron/main.cjs") throw new Error("package.json main must be electron/main.cjs");
 		const helperFiles = [
-			"main.cjs", "appearance-chrome.cjs", "attachment-picker.cjs", "browser-service-readiness.cjs",
+			"main.cjs", "appearance-chrome.cjs", "attachment-picker.cjs",
 			"chatgpt-ipc.cjs", "chatgpt.cjs", "desktop-api.cjs", "subscription-ipc.cjs",
 			"subscription-store.cjs", "subscriptions.cjs", "web-subscription-browser.cjs",
 		];

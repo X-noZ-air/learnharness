@@ -8,6 +8,7 @@ CI and release builds use **Node 26**. Use the lockfile and a compatible native 
 
 ```sh
 npm ci
+node node_modules/electron/install.js  # download the runtime for desktop development and demos
 npm run plugins:setup  # generate local SDKs and install locked source-plugin dependencies
 npm run dev            # normally http://localhost:3000
 npm run desktop:dev    # Next dev + Electron on localhost:3000

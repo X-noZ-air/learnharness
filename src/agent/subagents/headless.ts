@@ -7,7 +7,7 @@ import { browserServiceBinary, NO_CHROME_MESSAGE, resolveChromeExecutablePath, r
 
 export {
 	browserServiceBinary, browserServiceRuntime, browserServiceSpawnEnv, describeBrowserServiceFailure, findElectronRuntime,
-	helperSwitches, isIsolatedPageRequestAllowed, loadIsolatedPage, parseBrowserServiceLine, resolveChromeExecutablePath, runDemoOnPage,
+	helperSwitches, isIsolatedPageRequestAllowed, loadIsolatedPage, resolveChromeExecutablePath, runDemoOnPage,
 } from "./demo-browser.mts";
 export type { DemoRunResult, ElectronRuntime, RunDemoOptions } from "./demo-browser.mts";
 

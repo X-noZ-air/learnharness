@@ -157,6 +157,7 @@ async function run(root, mode) {
 				if (args?.some(arg => arg.startsWith("--proxy-server="))) {
 					const helper = args.includes("--browser-service");
 					if (helper !== ${mode === "electron"}) throw new Error("Unexpected demo browser path");
+					if (!args.includes("--remote-debugging-pipe") || args.some(arg => arg.startsWith("--remote-debugging-port"))) throw new Error("Expected pipe-only DevTools");
 					if (helper && (args.includes("--no-sandbox") || options?.env?.ELECTRON_DISABLE_SANDBOX)) throw new Error("Demo helper sandbox disabled");
 					console.log("demo-smoke-browser:" + (helper ? "electron" : "chrome"));
 				}
