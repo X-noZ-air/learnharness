@@ -5,11 +5,46 @@
  * they run. The helper's page is reused, so the filter must come off again.
  */
 import assert from "node:assert/strict";
+import http from "node:http";
 import { hostname } from "node:os";
 import { describe, it } from "node:test";
 import { isIsolatedPageRequestAllowed, loadIsolatedPage } from "../src/agent/subagents/headless.ts";
+import { demoProxySwitches } from "../src/agent/subagents/demo-proxy.mts";
 
 type RequestHandler = (request: unknown) => void;
+
+it("the browser proxy refuses HTTP and WebSocket tunnels to a loopback listener", async () => {
+	const switchValue = (await demoProxySwitches()).find(arg => arg.startsWith("--proxy-server="));
+	assert.ok(switchValue);
+	const proxy = new URL(switchValue.slice("--proxy-server=".length));
+	let hits = 0;
+	const fixture = http.createServer((_request, response) => { hits++; response.end(); });
+	fixture.on("connection", () => { hits++; });
+	try {
+		await new Promise<void>((resolve, reject) => fixture.once("error", reject).listen(0, "127.0.0.1", resolve));
+		const address = fixture.address();
+		assert.ok(address && typeof address !== "string");
+		const target = `127.0.0.1:${address.port}`;
+		const httpStatus = await new Promise<number | undefined>((resolve, reject) => {
+			const req = http.get({ hostname: proxy.hostname, port: proxy.port, path: `http://${target}/fixture` }, response => {
+				response.resume();
+				resolve(response.statusCode);
+			});
+			req.on("error", reject);
+		});
+		const tunnelStatus = await new Promise<number | undefined>((resolve, reject) => {
+			const req = http.request({ hostname: proxy.hostname, port: proxy.port, method: "CONNECT", path: target });
+			req.on("connect", (response, socket) => { socket.destroy(); resolve(response.statusCode); });
+			req.on("error", reject);
+			req.end();
+		});
+		assert.equal(httpStatus, 403);
+		assert.equal(tunnelStatus, 403);
+		assert.equal(hits, 0);
+	} finally {
+		await new Promise<void>(resolve => fixture.close(() => resolve()));
+	}
+});
 
 function fakePage(opts: { url?: string; setContentError?: Error; resetError?: Error } = {}) {
 	const calls: string[] = [];

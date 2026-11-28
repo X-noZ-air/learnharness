@@ -136,5 +136,19 @@ jobs:
       - run: node scripts/build-server.mjs
       - name: Standalone demo browser under plain Node
         if: runner.os == 'Linux'
-        run: node scripts/smoke-demo-runtime.mjs --standalone-browser
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          if [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]] &&
+             [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" == 1 ]]; then
+            profile="$RUNNER_TEMP/lh-demo-ci.apparmor"
+            cat > "$profile" <<EOF
+          abi <abi/4.0>,
+          profile learnharness-demo-ci "$RUNNER_TEMP/lh-demo-runtime-*/standalone/node_modules/electron/dist/electron" flags=(unconfined) {
+            userns,
+          }
+          EOF
+            sudo apparmor_parser -r "$profile"
+            trap 'sudo apparmor_parser -R "$profile"' EXIT
+          fi
+          node scripts/smoke-demo-runtime.mjs --standalone-browser
       - run: node scripts/smoke-server.mjs --electron
