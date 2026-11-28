@@ -292,10 +292,9 @@ version?: number;
 Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
 
 Per-session model choices for native conversation agents.
-Model and thinking fall back independently to the strong slot. Fast uses
-the session preference even when the model is inherited. Choices resolve
-when composing a turn, not midway through an active request. Background
-worker roles use their own model resolution.
+Model and thinking fall back independently to the strong slot. Conversation
+work requires a resolved model. Choices resolve when composing a turn and
+stay fixed during that request. Background worker roles resolve separately.
 
 ```ts
 export interface ChatSettings {
@@ -350,7 +349,9 @@ thinkingLevel?: ThinkingLevel;
 
 ### ChatSettings fastMode
 
-Opt in to the priority tier for supported foreground ChatGPT replies.
+Opt in to the priority tier for supported foreground ChatGPT replies in
+the main conversation. An absent preference reads as off even when the
+session inherits its model from Strong.
 
 ```ts
 fastMode?: boolean;
@@ -460,7 +461,7 @@ pendingProblem: boolean;
 
 ### ChatSummary settings
 
-Saved per-session model/thinking choices included in the list payload.
+Saved session settings included in the list payload.
 
 ```ts
 settings?: ChatSettings;
