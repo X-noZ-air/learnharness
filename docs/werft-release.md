@@ -91,6 +91,7 @@ Linux C runtime from their respective distributions.
 npm ci
 npm run plugins:setup
 NEXT_PUBLIC_LH_SOURCE_OFFER="$expected_fork_sha" npm run build
+node node_modules/electron/install.js
 node scripts/build-server.mjs
 node scripts/smoke-server.mjs --isolated
 ```

@@ -208,7 +208,6 @@ async function browserProbe(puppeteer) {
 		});
 		await new Promise(resolve => privateFixture.listen(0, "127.0.0.1", resolve));
 		try {
-			process.env.PORT = String(privateFixture.address().port);
 			const fixtureScript = `data:text/javascript;base64,${Buffer.from("window.ownedDependency = 42;").toString("base64")}`;
 			const good = () => runDemoOnPage(page, `<script src="${fixtureScript}"></script><button id="owned">owned</button>`, {
 				settleMs: 20, probe: '({ origin: location.origin, dependency: window.ownedDependency, button: !!document.querySelector("#owned"), previous: typeof window.previous })',
