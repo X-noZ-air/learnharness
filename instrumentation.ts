@@ -2,6 +2,9 @@
  * must not prevent access to existing learning data or teaching/practice. */
 export async function register() {
 	if (process.env.NEXT_RUNTIME === "nodejs") {
+		// First, before any await: a stop must be able to end open streams from here on.
+		const { installShutdownHandling } = await import("./src/server/shutdown.ts");
+		installShutdownHandling();
 		const { listenForMaintenance } = await import("./src/server/maintenance-socket.ts");
 		const { admissionClosed, maintenanceEnabled, tracked, whenOpen } = await import("./src/core/maintenance.ts");
 		if (maintenanceEnabled()) {

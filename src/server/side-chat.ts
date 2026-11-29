@@ -23,6 +23,7 @@ import { effectiveSettings, stores } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { refreshConnectionCatalog } from "./model-catalog.ts";
 import { awaitCompaction } from "./compaction.ts";
+import { onShutdown } from "./shutdown.ts";
 
 export type SideStreamEvent =
 	| { type: "thread"; thread: SideChatThread }
@@ -78,6 +79,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 
 	function responseFor(chatId: string, thread: SideChatThread, run?: SideRun): Response {
 		let detach = () => {};
+		let forgetShutdown = () => {};
 		const body = new ReadableStream<Uint8Array>({
 			start(stream) {
 				let closed = false;
@@ -87,6 +89,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 				const close = () => {
 					if (closed) return;
 					closed = true;
+					forgetShutdown();
 					try { stream.close(); } catch { /* detached view */ }
 				};
 				const listener = (event: SideStreamEvent) => {
@@ -97,7 +100,14 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 				if (!run) { write({ type: "done", thread }); close(); return; }
 				write({ type: "text", text: run.text });
 				run.listeners.add(listener);
-				detach = () => { closed = true; run.listeners.delete(listener); };
+				detach = () => { closed = true; forgetShutdown(); run.listeners.delete(listener); };
+				// The server stopping ends this view like a closed tab (the call
+				// runs on): Next.js waits for every open stream before it exits.
+				forgetShutdown = onShutdown(() => {
+					if (closed) return;
+					detach();
+					try { stream.close(); } catch { /* detached view */ }
+				});
 				void run.settled.then(() => {
 					if (closed) return;
 					const latest = deps.chatStore.getChat(chatId)?.sideChats?.find((entry) => entry.id === thread.id);

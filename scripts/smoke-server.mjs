@@ -87,6 +87,38 @@ function get(url) {
 	});
 }
 
+/** The stop must be orderly with a window attached. Next.js answers SIGTERM with
+ * server.close() and waits for every connection; a window holds /api/events open
+ * and nothing ends it by itself, so a plain stop used to hang until the service
+ * manager's SIGKILL (error cause server-log:69a9eec3). Bounded here to 8 s: the
+ * ended stream leaves an idle keep-alive socket that Node drops after its 5 s
+ * keep-alive timeout, and the server's own 10 s deadline stays above this. */
+const STOP_BUDGET_MS = 8_000;
+async function verifyOrderlyStop(url, child) {
+	if (process.platform === "win32") return; // kill() cannot deliver SIGTERM there
+	const window = await new Promise((resolve, reject) => {
+		const request = http.get(`${url}/api/events`, (res) => {
+			res.on("data", () => {});
+			res.on("error", () => {});
+			resolve({ request, res });
+		});
+		request.on("error", reject);
+	});
+	try {
+		assert.equal(window.res.statusCode, 200, "GET /api/events must answer 200");
+		assert.match(String(window.res.headers["content-type"]), /text\/event-stream/);
+		const startedAt = Date.now();
+		const exit = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
+		child.kill("SIGTERM");
+		const outcome = await Promise.race([exit, new Promise((resolve) => setTimeout(() => resolve(null), STOP_BUDGET_MS))]);
+		assert.ok(outcome, `the server did not exit within ${STOP_BUDGET_MS} ms of SIGTERM with one open /api/events window`);
+		assert.equal(outcome.code, 143, `SIGTERM must end the server with status 143, got ${JSON.stringify(outcome)}`);
+		console.log(`[smoke-server] SIGTERM with an open window: exited ${outcome.code} after ${Date.now() - startedAt} ms`);
+	} finally {
+		window.request.destroy();
+	}
+}
+
 async function main() {
 	// Optional source-free proof: run a copy outside the checkout, so missing
 	// dependencies cannot resolve upward into development node_modules.
@@ -217,6 +249,8 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 				sourceOffer: payload ? process.env.EXPECTED_LH_SOURCE_OFFER : undefined,
 			});
 		}
+		// Last: it stops the server it probes.
+		await verifyOrderlyStop(url, child);
 	} catch (err) {
 		failed = err;
 	} finally {

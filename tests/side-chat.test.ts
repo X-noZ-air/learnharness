@@ -477,6 +477,26 @@ describe("side chat service", () => {
 		answer("unused");
 	});
 
+	it("the server stopping ends an open answer stream and the call runs on", async () => {
+		const { beginShutdown, resetShutdownForTests } = await import("../src/server/shutdown.ts");
+		const { service, chatId, anchor, faux } = setup();
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		faux.appendResponses([async () => (await gate, fauxAssistantMessage("finished after the stop began"))]);
+		const res = await service.ask(chatId, { anchor, text: "q", quotes: [] });
+		const threadId = chatStore.getChat(chatId)!.sideChats![0]!.id;
+		const lines = readAll(res);
+		try {
+			beginShutdown({ graceMs: 60_000, exit: () => { throw new Error("must not exit"); } });
+			const seen = await lines;
+			assert.equal(seen.some((l) => l.type === "done"), false, "the view ended without a verdict; the client reattaches");
+			assert.ok(threadId in service.list(chatId)!.answering, "the answer itself is still running");
+		} finally { resetShutdownForTests(); }
+		release();
+		for (let i = 0; i < 200 && threadId in service.list(chatId)!.answering; i++) await new Promise((r) => setTimeout(r, 10));
+		assert.equal(chatStore.getChat(chatId)!.sideChats![0]!.messages.at(-1)!.text, "finished after the stop began");
+	});
+
 	it("stop keeps the partial answer as stopped", async () => {
 		const { service, chatId, anchor, faux } = setup({ tokensPerSecond: 40 });
 		faux.appendResponses([fauxAssistantMessage("word ".repeat(400))]);

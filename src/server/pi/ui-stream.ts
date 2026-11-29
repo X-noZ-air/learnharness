@@ -3,6 +3,7 @@ import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-c
 import { ToolCallIdUniquifier } from "./call-ids.ts";
 import type { ChatGPTRequestCycle } from "../../agent/chatgpt-request-cycle.ts";
 import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
+import { onShutdown } from "../shutdown.ts";
 
 /**
  * THE NATIVE WIRE (Wave D, owner-approved 2026-09-26): one agent turn, streamed
@@ -317,6 +318,7 @@ function startPiTurn(spec: PiTurnSpec, finish: () => void): PiTurnHandle {
 	return {
 		subscribe() {
 			let sub: PiTurnSubscriber | undefined;
+			let forgetShutdown: (() => void) | undefined;
 			const stream = new ReadableStream<Uint8Array>({
 				start(controller) {
 					const encoder = new TextEncoder();
@@ -334,6 +336,7 @@ function startPiTurn(spec: PiTurnSpec, finish: () => void): PiTurnHandle {
 						done() {
 							if (closed) return;
 							closed = true;
+							forgetShutdown?.();
 							try {
 								controller.enqueue(encoder.encode("data: [DONE]\n\n"));
 								controller.close();
@@ -349,6 +352,16 @@ function startPiTurn(spec: PiTurnSpec, finish: () => void): PiTurnHandle {
 					// in-flight message — the full content, once, never the chunk
 					// history (COMPACTION LAW).
 					subscribers.add(sub);
+					// The server stopping ends this view like a closed tab: NO
+					// [DONE], the turn is not settled, so the client recovers by
+					// reattaching. Next.js waits for every open stream to end.
+					const view = sub;
+					forgetShutdown = onShutdown(() => {
+						if (closed) return;
+						closed = true;
+						subscribers.delete(view);
+						try { controller.close(); } catch { /* already cancelled */ }
+					});
 					for (const event of log) sub.push(event);
 					// A subscriber that attached after settle (the unregister
 					// race) still gets the full history + [DONE].
@@ -358,6 +371,7 @@ function startPiTurn(spec: PiTurnSpec, finish: () => void): PiTurnHandle {
 					// THE OWNER RULING (2026-09-25): a view leaving NEVER kills
 					// the turn — only the explicit abort channel does. The turn
 					// runs on; the compacted log keeps the state for the next view.
+					forgetShutdown?.();
 					if (sub) subscribers.delete(sub);
 				},
 			});

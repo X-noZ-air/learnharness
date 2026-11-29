@@ -23,8 +23,13 @@
  * is the only end, and it must leave the bus untouched for other windows.
  * The closure shape (teardown assigned in start, called in cancel) is the
  * ui-stream subscribe() pattern.
+ *
+ * The one other end is the server stopping: Next.js waits for every
+ * connection before it exits, so this channel closes itself on SIGTERM
+ * (shutdown.ts) and the client's EventSource reconnects to the next process.
  */
 import { subscribe, type ServerEvent } from "../core/events.ts";
+import { onShutdown } from "./shutdown.ts";
 
 /** One window's subscription as an SSE Response. */
 export function eventsResponse(): Response {
@@ -35,11 +40,13 @@ export function eventsResponse(): Response {
 			let closed = false;
 			let heartbeat: ReturnType<typeof setInterval> | undefined;
 			let unsubscribe: (() => void) | undefined;
+			let forgetShutdown: (() => void) | undefined;
 
 			const stop = () => {
 				if (closed) return;
 				closed = true;
 				unsubscribe?.();
+				forgetShutdown?.();
 				if (heartbeat) clearInterval(heartbeat);
 			};
 			// Enqueue is the ONLY place the socket can reject us (the reader
@@ -64,6 +71,10 @@ export function eventsResponse(): Response {
 			heartbeat = setInterval(() => frame(": ping\n\n"), 25_000);
 
 			teardown = stop;
+			forgetShutdown = onShutdown(() => {
+				stop();
+				try { controller.close(); } catch { /* the reader already left */ }
+			});
 		},
 		cancel() {
 			// The view went away: drop the listener + timer. The bus keeps

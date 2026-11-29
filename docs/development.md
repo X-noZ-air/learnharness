@@ -129,7 +129,7 @@ Additional runtime gates have prerequisites:
 | `node scripts/smoke-maintenance-dismissals.mjs` | POSIX, Chrome, no dev server running. Verifies that late quiz and practice dismissals preserve the prompt and draft in the browser. Runs in CI on Linux. |
 | `node scripts/smoke-web-subscriptions.mjs` | Build, no dev server running; isolated synthetic connection checks, external traffic blocked. Briefly changes/restores a source mtime to exercise reload. |
 | `node scripts/build-plugin-types.mjs` | Builds the portable type-only plugin SDK under `dist/plugin-sdk`. |
-| `node node_modules/electron/install.js`, then `node scripts/build-server.mjs` and `node scripts/smoke-server.mjs --isolated --browser` | After a fresh build, install the Electron runtime and verify the isolated standalone, installed plugin backends and browser UI. Add `--electron` for Electron's bundled Node. The browser UI check requires local Chrome/Chromium. |
+| `node node_modules/electron/install.js`, then `node scripts/build-server.mjs` and `node scripts/smoke-server.mjs --isolated --browser` | After a fresh build, install the Electron runtime and verify the isolated standalone, installed plugin backends and browser UI, and that SIGTERM stops the server within eight seconds with a window attached. Add `--electron` for Electron's bundled Node. The browser UI check requires local Chrome/Chromium. |
 | Other `scripts/smoke-*.mjs` | Standalone/native renderers, image workers, demo helper, compression, file paths, opening. Read each script and the [release guide](desktop-release.md) before running. |
 
 Run checks proportionate to the change. Offline gates prove exercised contracts, not live entitlements or model-authored lesson quality.

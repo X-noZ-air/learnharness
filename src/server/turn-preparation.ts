@@ -7,6 +7,7 @@
 import type { PiTurnHandle } from "./pi/ui-stream.ts";
 import { beginTurn, endTurn, handoffTurn, isTurnOwner } from "./turn-liveness.ts";
 import { registerTurn, runningTurn, settledTurnResponse, unregisterTurn } from "./turn-runs.ts";
+import { onShutdown } from "./shutdown.ts";
 
 export interface TurnPreparation {
 	readonly signal: AbortSignal;
@@ -48,8 +49,29 @@ export function claimPreparingTurn(chatId: string): TurnPreparation | null {
 					rejectReady(error);
 				}
 			};
+			// Detach this view from whatever it is attached to. Shared by a
+			// reader that leaves and by the server stopping.
+			const detach = async (reason?: unknown) => {
+				cancelled = true;
+				waiting.delete(connect);
+				resolveReady(null);
+				const source = reader;
+				reader = undefined;
+				if (source) {
+					try { await source.cancel(reason); }
+					finally { source.releaseLock(); }
+				}
+			};
+			let forgetShutdown: (() => void) | undefined;
 			return new ReadableStream<Uint8Array>({
-				start() {
+				start(controller) {
+					// A view still waiting for the teacher has no inner stream to end
+					// on shutdown, so it ends itself (no [DONE]: the turn lives on).
+					forgetShutdown = onShutdown(() => {
+						if (cancelled) return;
+						try { controller.close(); } catch { /* already closed */ }
+						void detach().catch(() => {});
+					});
 					if (real || finished) connect();
 					else waiting.add(connect);
 				},
@@ -60,6 +82,7 @@ export function claimPreparingTurn(chatId: string): TurnPreparation | null {
 						const { value, done } = await source.read();
 						if (cancelled) return;
 						if (done) {
+							forgetShutdown?.();
 							reader = undefined;
 							source.releaseLock();
 							controller.close();
@@ -71,15 +94,8 @@ export function claimPreparingTurn(chatId: string): TurnPreparation | null {
 					}
 				},
 				async cancel(reason) {
-					cancelled = true;
-					waiting.delete(connect);
-					resolveReady(null);
-					const source = reader;
-					reader = undefined;
-					if (source) {
-						try { await source.cancel(reason); }
-						finally { source.releaseLock(); }
-					}
+					forgetShutdown?.();
+					await detach(reason);
 				},
 			});
 		},

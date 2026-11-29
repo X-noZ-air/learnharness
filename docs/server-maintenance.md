@@ -69,3 +69,7 @@ Loading a community backend makes the process report `unknown-plugin-lifecycle`.
 | `PUT /api/plugins/[id]`, `POST /api/plugins`, `DELETE /api/chats/[id]` and `PATCH /api/chats/[id]/side-chats/[threadId]` | Plugin enablement and refresh, chat deletion, and side-chat view state change configuration or records. They use normal admission. |
 
 See the [maintenance smoke checks](development.md#checks) for regression coverage.
+
+## Stopping the process
+
+SIGTERM and SIGINT make Next.js call `server.close()` and wait until every connection has ended. The app holds some open on purpose: one `/api/events` stream per open window, and the turn and side-chat streams. On the first signal the server therefore ends every one of them, exactly as if the window had closed. A running turn or side answer is not aborted by that, a client reattaches or reconnects to the next process, and a stream that arrives later on a kept-alive connection ends at once. A stop with no drain first still loses work in memory, so drain before a planned stop. The ended streams leave idle keep-alive sockets that Node drops within five seconds. An unconditional exit follows after ten seconds, status 143 for SIGTERM and 130 for SIGINT, so a stuck handle can no longer turn a stop into the service manager's SIGKILL. A new long-lived response must register with `onShutdown` in `src/server/shutdown.ts`. `scripts/smoke-server.mjs` asserts the exit with an open window.
