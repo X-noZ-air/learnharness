@@ -15,18 +15,42 @@
  * route handlers are separate bundles with separate module instances.
  */
 
+import { channel } from "node:diagnostics_channel";
+import type { ServerResponse } from "node:http";
+
 const KEY = Symbol.for("learnharness.shutdown");
+const requestStart = channel("http.server.request.start");
+const STREAM_SHUTDOWN_GRACE_MS = 10_000;
 
 interface ShutdownState {
 	began: boolean;
 	installed: boolean;
 	closers: Set<() => void>;
+	responses: Set<ServerResponse>;
+	streamSweep?: ReturnType<typeof setInterval>;
 }
 
 const state = (): ShutdownState => {
 	const holder = globalThis as typeof globalThis & { [KEY]?: ShutdownState };
-	return (holder[KEY] ??= { began: false, installed: false, closers: new Set() });
+	return (holder[KEY] ??= { began: false, installed: false, closers: new Set(), responses: new Set() });
 };
+
+function trackResponse(message: unknown): void {
+	const { response } = message as { response: ServerResponse };
+	const { responses } = state();
+	responses.add(response);
+	response.once("close", () => { responses.delete(response); });
+}
+
+function closePendingStreams(responses: Set<ServerResponse>): void {
+	for (const response of responses) {
+		if (!response.socket || response.destroyed || response.writableFinished || !response.headersSent) continue;
+		const contentType = response.getHeader("content-type");
+		if (typeof contentType !== "string") continue;
+		const mediaType = contentType.split(";", 1)[0].trim().toLowerCase();
+		if (mediaType === "text/event-stream" || mediaType === "application/x-ndjson") response.destroy();
+	}
+}
 
 const run = (close: () => void) => {
 	try { close(); }
@@ -57,6 +81,9 @@ export function beginShutdown(): boolean {
 	const closers = [...current.closers];
 	current.closers.clear();
 	for (const close of closers) run(close);
+	if (current.installed) {
+		current.streamSweep = setInterval(() => closePendingStreams(current.responses), STREAM_SHUTDOWN_GRACE_MS).unref();
+	}
 	return true;
 }
 
@@ -65,12 +92,21 @@ export function installShutdownHandling(): void {
 	const current = state();
 	if (current.installed) return;
 	current.installed = true;
+	requestStart.subscribe(trackResponse);
 	process.on("SIGTERM", beginShutdown);
 }
 
-/** Test seam: forget a stop that began so a file can exercise it repeatedly. */
+/** Test seam: release the shutdown registry and its process hooks between cases. */
 export function resetShutdownForTests(): void {
 	const current = state();
+	if (current.installed) {
+		process.off("SIGTERM", beginShutdown);
+		requestStart.unsubscribe(trackResponse);
+		current.installed = false;
+	}
+	clearInterval(current.streamSweep);
+	current.streamSweep = undefined;
 	current.began = false;
 	current.closers.clear();
+	current.responses.clear();
 }

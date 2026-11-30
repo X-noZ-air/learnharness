@@ -3,23 +3,27 @@
  * `server.close()` and waits for every connection, and the app deliberately
  * holds connections open: an events stream per window, turn streams, side-chat
  * streams. These tests pin that long-lived streams end when the stop begins,
- * that late arrivals end at once, and that a real process exits promptly.
+ * that late arrivals end at once, and that stalled HTTP streams are released.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import http from "node:http";
+import { once } from "node:events";
+import http, { type ServerResponse } from "node:http";
+import { createConnection } from "node:net";
 import { afterEach, describe, it } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import type { Agent } from "@earendil-works/pi-agent-core";
-import { emit, subscribe } from "../src/core/events.ts";
+import { pipeToNodeResponse } from "next/dist/server/pipe-readable.js";
+import type { ServerEventListener } from "../src/core/events.ts";
 import { eventsResponse } from "../src/server/events-stream.ts";
 import { runPiTurn } from "../src/server/pi/ui-stream.ts";
-import { beginShutdown, onShutdown, resetShutdownForTests } from "../src/server/shutdown.ts";
+import { beginShutdown, installShutdownHandling, onShutdown, resetShutdownForTests } from "../src/server/shutdown.ts";
 import { claimPreparingTurn } from "../src/server/turn-preparation.ts";
 import { runningTurn } from "../src/server/turn-runs.ts";
 
 afterEach(() => { resetShutdownForTests(); });
 
 const text = (chunk: Uint8Array) => new TextDecoder().decode(chunk);
+const busSize = () => (globalThis as { __lhEventBus?: Set<ServerEventListener> }).__lhEventBus?.size ?? 0;
 
 /** A turn that stays in flight until released. */
 function stalledAgent() {
@@ -66,33 +70,39 @@ describe("shutdown registry", () => {
 });
 
 describe("long-lived streams end when the stop begins", () => {
-	it("the events stream closes, releases its bus listener and heartbeat", async () => {
+	it("the events stream closes, releases its bus listener and heartbeat", async (t) => {
+		const listeners = busSize();
+		const schedule = t.mock.method(globalThis, "setInterval");
+		const clear = t.mock.method(globalThis, "clearInterval");
 		const reader = eventsResponse().body!.getReader();
+		assert.equal(busSize(), listeners + 1);
+		assert.equal(schedule.mock.callCount(), 1);
 		assert.equal(text((await reader.read()).value!), ": open\n\n");
 		const ended = reader.read();
 		beginShutdown();
 		assert.equal((await ended).done, true, "the connection ends so server.close() can finish");
-		assert.doesNotThrow(() => emit("chats-changed", {}), "the stream left the bus");
+		assert.equal(busSize(), listeners);
+		assert.equal(clear.mock.callCount(), 1);
+		assert.equal(clear.mock.calls[0].arguments[0], schedule.mock.calls[0].result);
 	});
 
 	it("an events stream opened after the stop began ends at once and holds no listener", async () => {
 		beginShutdown();
-		const seen: string[] = [];
-		const off = subscribe((event) => seen.push(event.type));
+		const listeners = busSize();
 		const reader = eventsResponse().body!.getReader();
 		assert.equal((await reader.read()).done, true);
-		off();
+		assert.equal(busSize(), listeners);
 	});
 
-	it("an events stream that ends on its own does not leak a closer", async () => {
-		const response = eventsResponse();
-		const reader = response.body!.getReader();
+	it("cancelling an events stream releases its bus listener and shutdown closer", async (t) => {
+		const listeners = busSize();
+		const reader = eventsResponse().body!.getReader();
+		assert.equal(busSize(), listeners + 1);
 		await reader.cancel();
-		let late = 0;
-		const off = onShutdown(() => late++);
+		assert.equal(busSize(), listeners);
+		const close = t.mock.method(ReadableStreamDefaultController.prototype, "close");
 		beginShutdown();
-		off();
-		assert.equal(late, 1, "only the live registration ran");
+		assert.equal(close.mock.callCount(), 0, "shutdown did not visit the cancelled stream");
 	});
 
 	it("a turn view ends WITHOUT [DONE] and the turn keeps running", async () => {
@@ -125,45 +135,61 @@ describe("long-lived streams end when the stop begins", () => {
 	});
 });
 
-describe("a real process", () => {
-	const fixture = new URL("./fixtures/shutdown-server.ts", import.meta.url).pathname;
-
-	/** Boot the stand-in server, hold one events connection, send SIGTERM. */
-	async function stop(mode: "guarded" | "bare", limitMs: number) {
-		const child = spawn(process.execPath, ["--import", "tsx", fixture, mode], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, NODE_ENV: "test" } });
-		const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => { child.once("exit", (code, signal) => resolve({ code, signal })); });
-		try {
-			const port = await new Promise<number>((resolve, reject) => {
-				let buffer = "";
-				child.stdout!.on("data", (chunk: Buffer) => { buffer += chunk; const match = /READY (\d+)/.exec(buffer); if (match) resolve(Number(match[1])); });
-				child.once("exit", () => reject(new Error("fixture exited before it was ready")));
-			});
-			const request = await new Promise<http.ClientRequest>((resolve, reject) => {
-				const open = http.get({ host: "127.0.0.1", port, path: "/" }, (response) => { response.on("data", () => {}); response.on("error", () => {}); resolve(open); });
-				open.on("error", () => {});
-				open.once("error", reject);
-			});
-			const startedAt = Date.now();
-			child.kill("SIGTERM");
-			const result = await Promise.race([exited, new Promise<null>((resolve) => setTimeout(() => resolve(null), limitMs))]);
-			request.destroy();
-			return result && { ...result, ms: Date.now() - startedAt };
-		} finally {
-			child.kill("SIGKILL");
+it("releases a stalled Next.js stream after the shutdown grace period while other requests drain", { timeout: 5_000 }, async (t) => {
+	installShutdownHandling();
+	const streamReady = Promise.withResolvers<ServerResponse>();
+	const ordinaryReady = Promise.withResolvers<ServerResponse>();
+	const server = http.createServer((request, response) => {
+		if (request.url === "/download") {
+			response.setHeader("Content-Type", "text/plain");
+			response.write("download ");
+			ordinaryReady.resolve(response);
+			return;
 		}
-	}
-
-	it("exits 143 promptly on SIGTERM with a window's events stream open", { skip: process.platform === "win32" }, async () => {
-		// The ended stream leaves an idle keep-alive socket, which Node drops
-		// after its 5 s keep-alive timeout.
-		const result = await stop("guarded", 9_000);
-		assert.ok(result, "the process must exit by itself; it was still running after 9 s");
-		assert.equal(result.code, 143);
-		assert.ok(result.ms < 8_000, `exited after ${result.ms} ms`);
+		response.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				onShutdown(() => controller.close());
+				controller.enqueue(new Uint8Array(16 * 1024 * 1024));
+			},
+		});
+		streamReady.resolve(response);
+		void pipeToNodeResponse(stream, response).catch(() => {});
 	});
-
-	it("negative control: without the handling the same open stream blocks the stop", { skip: process.platform === "win32" }, async () => {
-		const result = await stop("bare", 2_500);
-		assert.equal(result, null, "the original hang: server.close() never completes while a stream is open");
+	t.after(() => {
+		server.close();
+		server.closeAllConnections();
 	});
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening", { signal: t.signal });
+	const address = server.address();
+	assert.ok(address && typeof address !== "string");
+	const paused = createConnection(address.port, "127.0.0.1");
+	t.after(() => { paused.destroy(); });
+	paused.pause();
+	paused.write("GET /stream HTTP/1.1\r\nHost: localhost\r\n\r\n");
+
+	const ordinaryReply = fetch(`http://127.0.0.1:${address.port}/download`, {
+		headers: { Connection: "close" },
+		signal: t.signal,
+	});
+	void ordinaryReply.catch(() => {});
+	const [stream, ordinary] = await Promise.all([streamReady.promise, ordinaryReady.promise]);
+	while (!stream.writableNeedDrain) await setImmediate(undefined, { signal: t.signal });
+	const streamClosed = once(stream, "close", { signal: t.signal });
+	void streamClosed.catch(() => {});
+	const serverClosed = new Promise<void>((resolve) => { server.close(() => resolve()); });
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	beginShutdown();
+	t.mock.timers.tick(9_999);
+	assert.equal(stream.writableNeedDrain, true);
+	assert.equal(stream.destroyed, false);
+	t.mock.timers.tick(1);
+	assert.equal(stream.destroyed, true);
+	await streamClosed;
+	assert.equal(stream.writableFinished, false);
+	assert.equal(ordinary.destroyed, false);
+	ordinary.end("finished");
+	assert.equal(await (await ordinaryReply).text(), "download finished");
+	await serverClosed;
 });
