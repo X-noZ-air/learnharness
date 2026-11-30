@@ -72,6 +72,7 @@ export function claimPreparingTurn(chatId: string): TurnPreparation | null {
 						try { controller.close(); } catch { /* already closed */ }
 						void detach().catch(() => {});
 					});
+					if (cancelled) return;
 					if (real || finished) connect();
 					else waiting.add(connect);
 				},

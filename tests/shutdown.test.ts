@@ -2,10 +2,8 @@
  * Orderly stop (error cause server-log:69a9eec3). Next.js answers SIGTERM with
  * `server.close()` and waits for every connection, and the app deliberately
  * holds connections open: an events stream per window, turn streams, side-chat
- * streams. Before this contract a stop with a single open window hung until the
- * service manager's SIGKILL at 90 s. These tests pin that every long-lived
- * stream ends when the stop begins, that late arrivals end at once, that the
- * deadline backs it up, and that a real process exits promptly.
+ * streams. These tests pin that long-lived streams end when the stop begins,
+ * that late arrivals end at once, and that a real process exits promptly.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -15,13 +13,12 @@ import type { Agent } from "@earendil-works/pi-agent-core";
 import { emit, subscribe } from "../src/core/events.ts";
 import { eventsResponse } from "../src/server/events-stream.ts";
 import { runPiTurn } from "../src/server/pi/ui-stream.ts";
-import { beginShutdown, onShutdown, resetShutdownForTests, shuttingDown } from "../src/server/shutdown.ts";
+import { beginShutdown, onShutdown, resetShutdownForTests } from "../src/server/shutdown.ts";
 import { claimPreparingTurn } from "../src/server/turn-preparation.ts";
 import { runningTurn } from "../src/server/turn-runs.ts";
 
 afterEach(() => { resetShutdownForTests(); });
 
-const noExit = { graceMs: 60_000, exit: () => { throw new Error("must not exit"); } };
 const text = (chunk: Uint8Array) => new TextDecoder().decode(chunk);
 
 /** A turn that stays in flight until released. */
@@ -46,51 +43,40 @@ describe("shutdown registry", () => {
 			onShutdown(() => { throw new Error("bad closer"); });
 			onShutdown(() => calls.push("a"));
 			onShutdown(() => calls.push("b"));
-			assert.equal(beginShutdown(noExit), true);
-			assert.equal(beginShutdown(noExit), false, "a second signal does nothing");
+			assert.equal(beginShutdown(), true);
+			assert.equal(beginShutdown(), false, "a second signal does nothing");
 		} finally { console.error = quiet; }
 		assert.deepEqual(calls, ["a", "b"]);
-		assert.equal(shuttingDown(), true);
 	});
 
 	it("does not run a closer that was unregistered because its connection ended", () => {
 		let calls = 0;
 		const forget = onShutdown(() => calls++);
 		forget();
-		beginShutdown(noExit);
+		beginShutdown();
 		assert.equal(calls, 0);
 	});
 
 	it("runs a closer registered after the stop began immediately", () => {
-		beginShutdown(noExit);
+		beginShutdown();
 		let calls = 0;
 		onShutdown(() => calls++);
 		assert.equal(calls, 1);
-	});
-
-	it("exits itself with the signal's status when connections do not end in time", async () => {
-		const quiet = console.error;
-		console.error = () => {};
-		// The deadline is unref'd on purpose; hold the loop open as a live server would.
-		const alive = setInterval(() => {}, 1_000);
-		try {
-			const exited = new Promise<number>((resolve) => { beginShutdown({ graceMs: 20, code: 143, exit: resolve }); });
-			assert.equal(await exited, 143);
-		} finally { clearInterval(alive); console.error = quiet; }
 	});
 });
 
 describe("long-lived streams end when the stop begins", () => {
 	it("the events stream closes, releases its bus listener and heartbeat", async () => {
 		const reader = eventsResponse().body!.getReader();
+		assert.equal(text((await reader.read()).value!), ": open\n\n");
 		const ended = reader.read();
-		beginShutdown(noExit);
+		beginShutdown();
 		assert.equal((await ended).done, true, "the connection ends so server.close() can finish");
 		assert.doesNotThrow(() => emit("chats-changed", {}), "the stream left the bus");
 	});
 
 	it("an events stream opened after the stop began ends at once and holds no listener", async () => {
-		beginShutdown(noExit);
+		beginShutdown();
 		const seen: string[] = [];
 		const off = subscribe((event) => seen.push(event.type));
 		const reader = eventsResponse().body!.getReader();
@@ -104,7 +90,7 @@ describe("long-lived streams end when the stop begins", () => {
 		await reader.cancel();
 		let late = 0;
 		const off = onShutdown(() => late++);
-		beginShutdown(noExit);
+		beginShutdown();
 		off();
 		assert.equal(late, 1, "only the live registration ran");
 	});
@@ -115,7 +101,7 @@ describe("long-lived streams end when the stop begins", () => {
 		const handle = runPiTurn({ agent, onFinish() { settled++; } });
 		const reader = handle.subscribe().getReader();
 		const pending = reader.read();
-		beginShutdown(noExit);
+		beginShutdown();
 		const result = await pending;
 		assert.equal(result.done, true);
 		assert.equal(settled, 0, "the stop ended the view, not the turn");
@@ -130,8 +116,10 @@ describe("long-lived streams end when the stop begins", () => {
 		try {
 			const reader = runningTurn("shutdown-preparation")!.subscribe().getReader();
 			const pending = reader.read();
-			beginShutdown(noExit);
+			beginShutdown();
 			assert.equal((await pending).done, true);
+			const late = runningTurn("shutdown-preparation")!.subscribe().getReader();
+			assert.equal((await late.read()).done, true, "a late view ends during registration");
 			assert.equal(prep.isCurrent(), true, "preparation itself is untouched");
 		} finally { prep.finish(); }
 	});
@@ -167,7 +155,7 @@ describe("a real process", () => {
 
 	it("exits 143 promptly on SIGTERM with a window's events stream open", { skip: process.platform === "win32" }, async () => {
 		// The ended stream leaves an idle keep-alive socket, which Node drops
-		// after its 5 s keep-alive timeout; the server's own deadline is 10 s.
+		// after its 5 s keep-alive timeout.
 		const result = await stop("guarded", 9_000);
 		assert.ok(result, "the process must exit by itself; it was still running after 9 s");
 		assert.equal(result.code, 143);

@@ -75,6 +75,7 @@ export function eventsResponse(): Response {
 				stop();
 				try { controller.close(); } catch { /* the reader already left */ }
 			});
+			frame(": open\n\n");
 		},
 		cancel() {
 			// The view went away: drop the listener + timer. The bus keeps

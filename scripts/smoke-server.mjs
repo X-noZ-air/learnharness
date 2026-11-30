@@ -26,6 +26,9 @@
  */
 import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { finished } from "node:stream/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { probeEnv, verifyDemoRuntime } from "./smoke-demo-runtime.mjs";
 import { verifyProviderRuntime } from "./smoke-provider-runtime.mjs";
 import { createPluginSmokeFixture, verifyPluginServer } from "./smoke-plugin-runtime.mjs";
@@ -87,35 +90,47 @@ function get(url) {
 	});
 }
 
-/** The stop must be orderly with a window attached. Next.js answers SIGTERM with
- * server.close() and waits for every connection; a window holds /api/events open
- * and nothing ends it by itself, so a plain stop used to hang until the service
- * manager's SIGKILL (error cause server-log:69a9eec3). Bounded here to 8 s: the
- * ended stream leaves an idle keep-alive socket that Node drops after its 5 s
- * keep-alive timeout, and the server's own 10 s deadline stays above this. */
+const EVENTS_OPEN_BUDGET_MS = 5_000;
 const STOP_BUDGET_MS = 8_000;
 async function verifyOrderlyStop(url, child) {
 	if (process.platform === "win32") return; // kill() cannot deliver SIGTERM there
-	const window = await new Promise((resolve, reject) => {
-		const request = http.get(`${url}/api/events`, (res) => {
-			res.on("data", () => {});
-			res.on("error", () => {});
-			resolve({ request, res });
-		});
-		request.on("error", reject);
-	});
+	const request = http.get(`${url}/api/events`);
+	const openingTimeout = setTimeout(() => request.destroy(), EVENTS_OPEN_BUDGET_MS);
 	try {
-		assert.equal(window.res.statusCode, 200, "GET /api/events must answer 200");
-		assert.match(String(window.res.headers["content-type"]), /text\/event-stream/);
+		const [response] = await once(request, "response");
+		assert.equal(response.statusCode, 200, "GET /api/events must answer 200");
+		assert.match(String(response.headers["content-type"]), /text\/event-stream/);
+		let opening = "";
+		response.setEncoding("utf8");
+		for await (const chunk of response.iterator({ destroyOnReturn: false })) {
+			opening += chunk;
+			if (opening.includes("\n\n")) break;
+		}
+		assert.ok(opening.startsWith(": open\n\n"), "/api/events must send the opening SSE frame");
+		clearTimeout(openingTimeout);
+
+		const ended = finished(response, { cleanup: true });
+		response.resume();
+		await Promise.race([
+			ended.then(() => assert.fail("/api/events ended before SIGTERM")),
+			delay(100),
+		]);
+		assert.equal(response.complete, false, "/api/events must still be open at SIGTERM");
+
 		const startedAt = Date.now();
-		const exit = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
-		child.kill("SIGTERM");
-		const outcome = await Promise.race([exit, new Promise((resolve) => setTimeout(() => resolve(null), STOP_BUDGET_MS))]);
-		assert.ok(outcome, `the server did not exit within ${STOP_BUDGET_MS} ms of SIGTERM with one open /api/events window`);
-		assert.equal(outcome.code, 143, `SIGTERM must end the server with status 143, got ${JSON.stringify(outcome)}`);
-		console.log(`[smoke-server] SIGTERM with an open window: exited ${outcome.code} after ${Date.now() - startedAt} ms`);
+		const exit = once(child, "exit");
+		assert.ok(child.kill("SIGTERM"), "could not send SIGTERM to the server");
+		const outcome = await Promise.race([
+			Promise.all([exit, ended]),
+			delay(STOP_BUDGET_MS, null, { ref: false }),
+		]);
+		assert.ok(outcome, `/api/events did not close cleanly or the server did not exit within ${STOP_BUDGET_MS} ms of SIGTERM`);
+		const [[code, signal]] = outcome;
+		assert.equal(code, 143, `SIGTERM must end the server with status 143, got code ${code}, signal ${signal}`);
+		console.log(`[smoke-server] SIGTERM with an open window: stream ended and server exited ${code} after ${Date.now() - startedAt} ms`);
 	} finally {
-		window.request.destroy();
+		clearTimeout(openingTimeout);
+		request.destroy();
 	}
 }
 

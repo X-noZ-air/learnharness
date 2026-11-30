@@ -487,7 +487,7 @@ describe("side chat service", () => {
 		const threadId = chatStore.getChat(chatId)!.sideChats![0]!.id;
 		const lines = readAll(res);
 		try {
-			beginShutdown({ graceMs: 60_000, exit: () => { throw new Error("must not exit"); } });
+			beginShutdown();
 			const seen = await lines;
 			assert.equal(seen.some((l) => l.type === "done"), false, "the view ended without a verdict; the client reattaches");
 			assert.ok(threadId in service.list(chatId)!.answering, "the answer itself is still running");

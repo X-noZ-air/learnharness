@@ -17,7 +17,6 @@ const server = http.createServer(async (request, response) => {
 	const reader = eventsResponse().body!.getReader();
 	response.on("close", () => { void reader.cancel().catch(() => {}); });
 	response.writeHead(200, { "Content-Type": "text/event-stream" });
-	response.write(": open\n\n");
 	for (;;) {
 		const { done, value } = await reader.read().catch(() => ({ done: true, value: undefined }));
 		if (done) { response.end(); return; }
