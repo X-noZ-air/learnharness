@@ -72,4 +72,10 @@ See the [maintenance smoke checks](development.md#checks) for regression coverag
 
 ## Stopping the process
 
-On SIGTERM, Next.js calls `server.close()` and waits until every connection has ended. The app holds a `/api/events` stream per open window, plus turn and side-chat streams. The server ends those streams on SIGTERM, as if their windows had closed. A client can reattach or reconnect to the next process. A stream that arrives later on a kept-alive connection ends at once. Starting ten seconds after SIGTERM, the server closes HTTP connections that are still sending an SSE or NDJSON stream. Other HTTP responses can finish normally. Drain before a planned stop so that in-memory work can finish. A new long-lived response must register with `onShutdown` in `src/server/shutdown.mts`. `scripts/smoke-server.mjs` verifies that an open events stream ends cleanly on SIGTERM and that the server exits with status 143.
+Start the production server with `npm start` or the assembled standalone `server.js`. Both install shutdown handling before Next.js opens the HTTP listener. Drain before a planned stop so that in-memory work can finish.
+
+On SIGTERM, the server ends the `/api/events`, turn and side-chat streams as if their windows had closed. Clients can reconnect or reattach to the next process. A stream that arrives later on a keep-alive connection ends at once. Once Next.js has stopped listening, the shutdown handler closes a keep-alive connection after its last pending response flushes. Starting ten seconds after SIGTERM, it also closes connections with stalled SSE or NDJSON responses on the tracked routes.
+
+Register new long-lived views with [`onViewDisconnect`](../src/server/shutdown.mts) and pass in the request's abort signal so cancellation and shutdown both release the view. When adding a streaming route, check whether it also needs HTTP tracking for the stalled-stream fallback.
+
+On Linux and macOS, [`scripts/smoke-server.mjs`](../scripts/smoke-server.mjs) starts the server with a keep-alive timeout longer than the probe budget and opens an events stream. It requires the stream to end cleanly, the server to close the socket, and the process to exit with status 143 within eight seconds of SIGTERM.
