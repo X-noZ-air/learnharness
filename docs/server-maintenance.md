@@ -69,3 +69,13 @@ Loading a community backend makes the process report `unknown-plugin-lifecycle`.
 | `PUT /api/plugins/[id]`, `POST /api/plugins`, `DELETE /api/chats/[id]` and `PATCH /api/chats/[id]/side-chats/[threadId]` | Plugin enablement and refresh, chat deletion, and side-chat view state change configuration or records. They use normal admission. |
 
 See the [maintenance smoke checks](development.md#checks) for regression coverage.
+
+## Stopping the process
+
+Start the production server with `npm start` or the assembled standalone `server.js`. Both install shutdown handling before Next.js opens the HTTP listener. Drain before a planned stop so that in-memory work can finish.
+
+On SIGTERM, the server ends the `/api/events`, turn and side-chat streams as if their windows had closed. Clients can reconnect or reattach to the next process. A stream that arrives later on a keep-alive connection ends at once. Once Next.js has stopped listening, the shutdown handler closes a keep-alive connection after its last pending response flushes. Starting ten seconds after SIGTERM, it also closes connections with stalled SSE or NDJSON responses on the tracked routes.
+
+Register new long-lived views with [`onViewDisconnect`](../src/server/shutdown.mts) and pass in the request's abort signal so cancellation and shutdown both release the view. When adding a streaming route, check whether it also needs HTTP tracking for the stalled-stream fallback.
+
+On Linux and macOS, [`scripts/smoke-server.mjs`](../scripts/smoke-server.mjs) starts the server with a keep-alive timeout longer than the probe budget and opens an events stream. It requires the stream to end cleanly, the server to close the socket, and the process to exit with status 143 within eight seconds of SIGTERM.

@@ -31,7 +31,7 @@ async function handlePost(request: Request, ctx: { params: Promise<{ id: string 
 		if (err instanceof SideChatInputError) return Response.json({ error: err.message }, { status: 400 });
 		throw err;
 	}
-	return sideChats.ask(id, input);
+	return sideChats.ask(id, input, request.signal);
 }
 
 export const POST = mutation(handlePost);

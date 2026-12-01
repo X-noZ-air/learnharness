@@ -15,6 +15,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { validateCorePackages } from "./build-core-plugins.mjs";
 import { buildPluginAuthoring } from "./build-plugin-authoring.mjs";
+import { writeFileAtomicSync } from "../src/store/atomic-write.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const STANDALONE = path.join(ROOT, ".next", "standalone");
@@ -168,6 +169,16 @@ for (const asset of [
 		console.error(`[build-server] prompt asset missing from the trace: ${asset}`);
 		process.exit(1);
 	}
+}
+
+for (const file of ["scripts/install-shutdown.mjs", "src/server/shutdown.mts"]) {
+	copyTree(path.join(ROOT, file), path.join(STANDALONE, file));
+}
+const entry = path.join(STANDALONE, "server.js");
+const launcher = 'import("./scripts/install-shutdown.mjs").then(() => import("./next-server.js")).catch((error) => { console.error(error); process.exitCode = 1; });\n';
+if (fs.readFileSync(entry, "utf8") !== launcher) {
+	fs.copyFileSync(entry, path.join(STANDALONE, "next-server.js"));
+	writeFileAtomicSync(entry, launcher);
 }
 
 console.log("[build-server] server payload ready:", STANDALONE);

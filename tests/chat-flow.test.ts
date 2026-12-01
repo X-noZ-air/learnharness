@@ -34,6 +34,7 @@ import { deliverJobResult, registerLiveAgent, setTurnRunner, steerLiveChat, unre
 import { SessionModel } from "../components/session-core.ts";
 import { buildSubagentSteer } from "../src/core/contracts.ts";
 import { abortTurn, runningTurn, settledTurnResponse } from "../src/server/turn-runs.ts";
+import { claimPreparingTurn } from "../src/server/turn-preparation.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { jobStore } from "../src/store/jobs.ts";
 import { buildAnswer, dismissedAnswer, normalizeOptions, resolveCorrect, type QuestionData } from "../src/core/question-core.ts";
@@ -946,6 +947,24 @@ describe("canonical persistence failures", () => {
 });
 
 describe("mid-turn navigation (turn liveness + write-ahead)", () => {
+	it("answers HEAD for a preparing turn without subscribing a view", async (t) => {
+		const chat = createConfiguredChat("Test: HEAD during turn preparation");
+		createdChats.push(chat.id);
+		const preparation = claimPreparingTurn(chat.id);
+		assert.ok(preparation);
+		try {
+			const subscribe = t.mock.method(runningTurn(chat.id)!, "subscribe");
+			const request = new Request("http://test/api/chats/" + chat.id + "/stream", { method: "HEAD" });
+			const response = await streamRoute.GET(request, { params: Promise.resolve({ id: chat.id }) });
+			assert.equal(response.status, 200);
+			assert.equal(response.headers.get("content-type"), "text/event-stream");
+			assert.equal(response.body, null);
+			assert.equal(subscribe.mock.callCount(), 0);
+		} finally {
+			preparation.finish();
+		}
+	});
+
 	it("one turn per chat: a concurrent request is 409'd; the next one after finish is accepted", async () => {
 		const { engine } = scriptedTeacher(defaultLesson);
 		const chat = createConfiguredChat("Test: turn guard");

@@ -30,6 +30,7 @@
  */
 
 import type { PiTurnHandle } from "./pi/ui-stream.ts";
+import { sseResponse } from "./sse-response.ts";
 
 interface LhTurnRunsGlobal {
 	__lhTurnRuns?: Map<string, PiTurnHandle>;
@@ -99,11 +100,5 @@ export function abortTurn(chatId: string): { ok: true } | { ok: false; reason: "
 export function settledTurnResponse(chatId?: string): Response {
 	const errorText = chatId ? turnFailure(chatId) : undefined;
 	const notice = errorText === undefined ? "" : `data: ${JSON.stringify({ type: "error", errorText })}\n\n`;
-	return new Response(`${notice}data: {"type":"turn-settled"}\n\ndata: [DONE]\n\n`, {
-		headers: {
-			"Content-Type": "text/event-stream",
-			"Cache-Control": "no-cache, no-transform",
-			"X-Accel-Buffering": "no",
-		},
-	});
+	return sseResponse(`${notice}data: {"type":"turn-settled"}\n\ndata: [DONE]\n\n`);
 }

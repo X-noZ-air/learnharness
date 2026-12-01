@@ -27,7 +27,7 @@ const AUTHORING_DOCS = [
 function withPayload(test: (fixture: {
 	root: string;
 	write: (relative: string, content?: string) => void;
-	run: () => ReturnType<typeof spawnSync>;
+	run: (preload?: string) => ReturnType<typeof spawnSync>;
 }) => void) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-payload-test-"));
 	const write = (relative: string, content = "fixture") => {
@@ -39,6 +39,9 @@ function withPayload(test: (fixture: {
 		seedAuthoringReferenceFixture(root);
 		write(path.join("scripts", "build-server.mjs"), source);
 		write("scripts/maintenance.mjs", fs.readFileSync(new URL("../scripts/maintenance.mjs", import.meta.url), "utf8"));
+		write("scripts/install-shutdown.mjs", fs.readFileSync(new URL("../scripts/install-shutdown.mjs", import.meta.url), "utf8"));
+		write("src/server/shutdown.mts", fs.readFileSync(new URL("../src/server/shutdown.mts", import.meta.url), "utf8"));
+		write("src/store/atomic-write.ts", fs.readFileSync(new URL("../src/store/atomic-write.ts", import.meta.url), "utf8"));
 		write("scripts/build-plugin-authoring.mjs", fs.readFileSync(new URL("../scripts/build-plugin-authoring.mjs", import.meta.url), "utf8"));
 		write("scripts/install-plugin-local.mjs", fs.readFileSync(new URL("../scripts/install-plugin-local.mjs", import.meta.url), "utf8"));
 		write("package.json", JSON.stringify({ version: "0.4.1", main: "electron/main.cjs" }));
@@ -79,7 +82,10 @@ function withPayload(test: (fixture: {
 		write(path.join(STANDALONE, "src", "agent", "prompts", "teacher", "20-teaching.md"));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "00-base.md"));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "90-style.md"));
-		test({ root, write, run: () => spawnSync(process.execPath, [path.join(root, "scripts", "build-server.mjs")], {
+		test({ root, write, run: (preload) => spawnSync(process.execPath, [
+			...(preload ? ["--import", path.join(root, preload)] : []),
+			path.join(root, "scripts", "build-server.mjs"),
+		], {
 			cwd: root, encoding: "utf8", timeout: 10_000,
 		}) });
 	} finally {
@@ -88,6 +94,67 @@ function withPayload(test: (fixture: {
 }
 
 describe("desktop standalone payload", () => {
+	it("keeps the original server runnable when launcher publication fails", () => {
+		withPayload(({ root, write, run }) => {
+			const entry = path.join(root, STANDALONE, "server.js");
+			write(path.join(STANDALONE, "server.js"), 'console.log("Next entry reached");\n');
+			write("reject-launcher.mjs", `
+import fs from "node:fs";
+import path from "node:path";
+import { syncBuiltinESMExports } from "node:module";
+const entry = path.resolve(".next/standalone/server.js");
+const writeFile = fs.writeFileSync;
+const rename = fs.renameSync;
+fs.writeFileSync = (file, ...args) => {
+	if (file === entry) throw new Error("launcher publication interrupted");
+	return writeFile(file, ...args);
+};
+fs.renameSync = (from, to) => {
+	if (to === entry) throw new Error("launcher publication interrupted");
+	return rename(from, to);
+};
+syncBuiltinESMExports();
+`);
+			const interrupted = run("reject-launcher.mjs");
+			assert.equal(interrupted.status, 1, String(interrupted.stderr));
+			assert.match(String(interrupted.stderr), /launcher publication interrupted/);
+			const original = spawnSync(process.execPath, [entry], { encoding: "utf8", timeout: 5_000 });
+			assert.equal(original.status, 0, String(original.stderr));
+			assert.equal(original.stdout.trim(), "Next entry reached");
+			const retried = run();
+			assert.equal(retried.status, 0, String(retried.stderr));
+			const launched = spawnSync(process.execPath, [entry], { encoding: "utf8", timeout: 5_000 });
+			assert.equal(launched.status, 0, String(launched.stderr));
+			assert.equal(launched.stdout.trim(), "Next entry reached");
+		});
+	});
+
+	it("starts shutdown handling before entering the standalone server", () => {
+		withPayload(({ root, write, run }) => {
+			write(path.join(STANDALONE, "server.js"), `
+const assert = require("node:assert/strict");
+assert.equal(process.listenerCount("SIGTERM"), 0);
+process.on("SIGTERM", () => {});
+process.emit("SIGTERM", "SIGTERM");
+import("./src/server/shutdown.mts").then(({ onShutdown }) => {
+	let closed = false;
+	onShutdown(() => { closed = true; });
+	assert.equal(closed, true);
+	console.log("shutdown handled before app initialization");
+}).catch(error => { console.error(error); process.exitCode = 1; });
+`);
+			for (let build = 0; build < 2; build++) {
+				const result = run();
+				assert.equal(result.status, 0, String(result.stderr));
+			}
+			const launch = spawnSync(process.execPath, [path.join(root, STANDALONE, "server.js")], {
+				cwd: root, encoding: "utf8", timeout: 5_000,
+			});
+			assert.equal(launch.status, 0, String(launch.stderr));
+			assert.equal(launch.stdout.trim(), "shutdown handled before app initialization");
+		});
+	});
+
 	it("ships no-build examples that the fixed-dist host discovers without evaluating code", async () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-example-layout-"));
 		const directory = path.join(root, "plugins");

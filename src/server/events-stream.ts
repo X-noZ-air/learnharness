@@ -23,11 +23,17 @@
  * is the only end, and it must leave the bus untouched for other windows.
  * The closure shape (teardown assigned in start, called in cancel) is the
  * ui-stream subscribe() pattern.
+ *
+ * The one other end is the server stopping: Next.js waits for every
+ * connection before it exits, so this channel closes itself on SIGTERM
+ * (shutdown.mts) and the client's EventSource reconnects to the next process.
  */
 import { subscribe, type ServerEvent } from "../core/events.ts";
+import { onViewDisconnect } from "./shutdown.mts";
+import { sseResponse } from "./sse-response.ts";
 
 /** One window's subscription as an SSE Response. */
-export function eventsResponse(): Response {
+export function eventsResponse(signal?: AbortSignal): Response {
 	const encoder = new TextEncoder();
 	let teardown: (() => void) | undefined;
 	const stream = new ReadableStream<Uint8Array>({
@@ -35,11 +41,13 @@ export function eventsResponse(): Response {
 			let closed = false;
 			let heartbeat: ReturnType<typeof setInterval> | undefined;
 			let unsubscribe: (() => void) | undefined;
+			let forgetDisconnect: (() => void) | undefined;
 
 			const stop = () => {
 				if (closed) return;
 				closed = true;
 				unsubscribe?.();
+				forgetDisconnect?.();
 				if (heartbeat) clearInterval(heartbeat);
 			};
 			// Enqueue is the ONLY place the socket can reject us (the reader
@@ -54,7 +62,13 @@ export function eventsResponse(): Response {
 				}
 			};
 
-			// Attach FIRST, synchronously: no event can fall between
+			teardown = stop;
+			forgetDisconnect = onViewDisconnect(signal, () => {
+				stop();
+				controller.close();
+			});
+			if (closed) return;
+			// Attach synchronously: no event can fall between
 			// construction and subscription (single-threaded — the same
 			// attach-then-replay law as ui-stream's subscribe()).
 			unsubscribe = subscribe((event: ServerEvent) => {
@@ -62,8 +76,6 @@ export function eventsResponse(): Response {
 				frame(`event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`);
 			});
 			heartbeat = setInterval(() => frame(": ping\n\n"), 25_000);
-
-			teardown = stop;
 		},
 		cancel() {
 			// The view went away: drop the listener + timer. The bus keeps
@@ -71,11 +83,5 @@ export function eventsResponse(): Response {
 			teardown?.();
 		},
 	});
-	return new Response(stream, {
-		headers: {
-			"Content-Type": "text/event-stream",
-			"Cache-Control": "no-cache, no-transform",
-			"X-Accel-Buffering": "no",
-		},
-	});
+	return sseResponse(stream);
 }

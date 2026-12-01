@@ -3,6 +3,8 @@ import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-c
 import { ToolCallIdUniquifier } from "./call-ids.ts";
 import type { ChatGPTRequestCycle } from "../../agent/chatgpt-request-cycle.ts";
 import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
+import { onViewDisconnect } from "../shutdown.mts";
+import { sseResponse } from "../sse-response.ts";
 
 /**
  * THE NATIVE WIRE (Wave D, owner-approved 2026-09-26): one agent turn, streamed
@@ -121,7 +123,7 @@ export interface PiTurnHandle {
 	/** A fresh subscriber stream: FULL replay of the log, then live events
 	 *  until the turn settles (ending [DONE]). Cancelling it detaches the
 	 *  view only — the turn runs on. */
-	subscribe(): ReadableStream<Uint8Array>;
+	subscribe(signal?: AbortSignal): ReadableStream<Uint8Array>;
 	/** The remote kill — the ONLY way a running turn dies early: sawAbort +
 	 *  agent.abort(); the loop's agent_end does the rest (the settle seam
 	 *  persists the partial transcript to every listener). */
@@ -315,25 +317,31 @@ function startPiTurn(spec: PiTurnSpec, finish: () => void): PiTurnHandle {
 	})().finally(finish);
 
 	return {
-		subscribe() {
-			let sub: PiTurnSubscriber | undefined;
+		subscribe(signal) {
+			let detach = () => {};
 			const stream = new ReadableStream<Uint8Array>({
 				start(controller) {
 					const encoder = new TextEncoder();
 					let closed = false;
-					sub = {
+					let forgetDisconnect: (() => void) | undefined;
+					detach = () => {
+						closed = true;
+						forgetDisconnect?.();
+						subscribers.delete(sub);
+					};
+					const sub: PiTurnSubscriber = {
 						push(event) {
 							if (closed) return;
 							try {
 								controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
 							} catch {
 								/* reader cancelled — stop emitting, keep running */
-								closed = true;
+								detach();
 							}
 						},
 						done() {
 							if (closed) return;
-							closed = true;
+							detach();
 							try {
 								controller.enqueue(encoder.encode("data: [DONE]\n\n"));
 								controller.close();
@@ -342,6 +350,11 @@ function startPiTurn(spec: PiTurnSpec, finish: () => void): PiTurnHandle {
 							}
 						},
 					};
+					forgetDisconnect = onViewDisconnect(signal, () => {
+						detach();
+						controller.close();
+					});
+					if (closed) return;
 					// Attach THEN replay — synchronous, so no event can fall
 					// between replay and live (single-threaded: the agent's
 					// handle() only runs after this stack returns). The compacted
@@ -358,7 +371,7 @@ function startPiTurn(spec: PiTurnSpec, finish: () => void): PiTurnHandle {
 					// THE OWNER RULING (2026-09-25): a view leaving NEVER kills
 					// the turn — only the explicit abort channel does. The turn
 					// runs on; the compacted log keeps the state for the next view.
-					if (sub) subscribers.delete(sub);
+					detach();
 				},
 			});
 			return stream;
@@ -375,12 +388,6 @@ function startPiTurn(spec: PiTurnSpec, finish: () => void): PiTurnHandle {
 /** The subscriber-shaped SSE response — the POST /api/chat response and
  * GET /api/chats/[id]/stream are BOTH this: same headers, same wire
  * dialect, one protocol for the client to consume. */
-export function piTurnResponse(handle: PiTurnHandle): Response {
-	return new Response(handle.subscribe(), {
-		headers: {
-			"Content-Type": "text/event-stream",
-			"Cache-Control": "no-cache, no-transform",
-			"X-Accel-Buffering": "no",
-		},
-	});
+export function piTurnResponse(handle: PiTurnHandle, signal?: AbortSignal): Response {
+	return sseResponse(handle.subscribe(signal));
 }

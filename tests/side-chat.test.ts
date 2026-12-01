@@ -477,6 +477,51 @@ describe("side chat service", () => {
 		answer("unused");
 	});
 
+	it("the server stopping ends an open answer stream and the call runs on", async () => {
+		const { beginShutdown, resetShutdownForTests } = await import("../src/server/shutdown.mts");
+		const { service, chatId, anchor, faux } = setup();
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		faux.appendResponses([async () => (await gate, fauxAssistantMessage("finished after the stop began"))]);
+		const res = await service.ask(chatId, { anchor, text: "q", quotes: [] });
+		const threadId = chatStore.getChat(chatId)!.sideChats![0]!.id;
+		const head = service.watch(chatId, threadId, true);
+		assert.equal(head.status, 200);
+		assert.equal(head.headers.get("content-type"), res.headers.get("content-type"));
+		assert.equal(head.body, null);
+		const lines = readAll(res);
+		try {
+			beginShutdown();
+			const seen = await lines;
+			assert.equal(seen.some((l) => l.type === "done"), false, "the view ended without a verdict; the client reattaches");
+			assert.ok(threadId in service.list(chatId)!.answering, "the answer itself is still running");
+		} finally { resetShutdownForTests(); }
+		release();
+		for (let i = 0; i < 200 && threadId in service.list(chatId)!.answering; i++) await new Promise((r) => setTimeout(r, 10));
+		assert.equal(chatStore.getChat(chatId)!.sideChats![0]!.messages.at(-1)!.text, "finished after the stop began");
+	});
+
+	it("detaches an unread side answer when the request aborts and still saves the answer", { timeout: 5_000 }, async () => {
+		const { service, chatId, anchor, faux } = setup();
+		const gate = Promise.withResolvers<void>();
+		faux.appendResponses([async () => (await gate.promise, fauxAssistantMessage("finished after disconnect"))]);
+		const client = new AbortController();
+		const response = await service.ask(chatId, { anchor, text: "q", quotes: [] }, client.signal);
+		const threadId = chatStore.getChat(chatId)!.sideChats![0]!.id;
+		const settled = service.settled(chatId, threadId);
+		try {
+			client.abort();
+			const watch = service.watch(chatId, threadId, false, client.signal);
+			assert.equal(await watch.text(), "");
+			assert.equal((await readAll(response)).some((line) => line.type === "done"), false);
+			assert.ok(threadId in service.list(chatId)!.answering);
+		} finally {
+			gate.resolve();
+			await settled;
+		}
+		assert.equal(chatStore.getChat(chatId)!.sideChats![0]!.messages.at(-1)!.text, "finished after disconnect");
+	});
+
 	it("stop keeps the partial answer as stopped", async () => {
 		const { service, chatId, anchor, faux } = setup({ tokensPerSecond: 40 });
 		faux.appendResponses([fauxAssistantMessage("word ".repeat(400))]);
