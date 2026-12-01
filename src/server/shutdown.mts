@@ -53,7 +53,7 @@ function trackResponse(message: unknown): void {
 function isStreamingResponse(response: ServerResponse): boolean {
 	const contentType = response.getHeader("content-type");
 	if (typeof contentType !== "string") return false;
-	const mediaType = contentType.split(";", 1)[0].trim().toLowerCase();
+	const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase();
 	return mediaType === "text/event-stream" || mediaType === "application/x-ndjson";
 }
 

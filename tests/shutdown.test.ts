@@ -121,7 +121,10 @@ describe("long-lived streams end when the stop begins", () => {
 		assert.equal((await ended).done, true, "the connection ends so server.close() can finish");
 		assert.equal(busSize(), listeners);
 		assert.equal(clear.mock.callCount(), 1);
-		assert.equal(clear.mock.calls[0].arguments[0], schedule.mock.calls[0].result);
+		const cleared = clear.mock.calls[0];
+		const scheduled = schedule.mock.calls[0];
+		assert.ok(cleared && scheduled);
+		assert.equal(cleared.arguments[0], scheduled.result);
 	});
 
 	it("an events stream opened after the stop began ends at once and holds no listener", async () => {
