@@ -22,9 +22,9 @@ async function handlePatch(request: Request, ctx: Ctx): Promise<Response> {
 	return Response.json({ thread: result });
 }
 
-export async function GET(_req: Request, ctx: Ctx): Promise<Response> {
+export async function GET(req: Request, ctx: Ctx): Promise<Response> {
 	const { id, threadId } = await ctx.params;
-	return sideChats.watch(id, threadId);
+	return sideChats.watch(id, threadId, req.method === "HEAD");
 }
 
 export const PATCH = mutation(handlePatch);

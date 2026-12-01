@@ -16,7 +16,7 @@
  */
 
 import { channel } from "node:diagnostics_channel";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 
 const KEY = Symbol.for("learnharness.shutdown");
 const requestStart = channel("http.server.request.start");
@@ -36,7 +36,12 @@ const state = (): ShutdownState => {
 };
 
 function trackResponse(message: unknown): void {
-	const { response } = message as { response: ServerResponse };
+	const { request, response } = message as { request: IncomingMessage; response: ServerResponse };
+	const pathname = request.url?.split("?", 1)[0] ?? "";
+	const streaming = request.method === "GET"
+		? pathname === "/api/events" || /^\/api\/chats\/[^/]+\/(?:stream|side-chats\/[^/]+)$/.test(pathname)
+		: request.method === "POST" && /^\/api\/chats\/[^/]+\/side-chats$/.test(pathname);
+	if (!streaming) return;
 	const { responses } = state();
 	responses.add(response);
 	response.once("close", () => { responses.delete(response); });

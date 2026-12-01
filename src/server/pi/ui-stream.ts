@@ -4,6 +4,7 @@ import { ToolCallIdUniquifier } from "./call-ids.ts";
 import type { ChatGPTRequestCycle } from "../../agent/chatgpt-request-cycle.ts";
 import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
 import { onShutdown } from "../shutdown.ts";
+import { sseResponse } from "../sse-response.ts";
 
 /**
  * THE NATIVE WIRE (Wave D, owner-approved 2026-09-26): one agent turn, streamed
@@ -390,11 +391,5 @@ function startPiTurn(spec: PiTurnSpec, finish: () => void): PiTurnHandle {
  * GET /api/chats/[id]/stream are BOTH this: same headers, same wire
  * dialect, one protocol for the client to consume. */
 export function piTurnResponse(handle: PiTurnHandle): Response {
-	return new Response(handle.subscribe(), {
-		headers: {
-			"Content-Type": "text/event-stream",
-			"Cache-Control": "no-cache, no-transform",
-			"X-Accel-Buffering": "no",
-		},
-	});
+	return sseResponse(handle.subscribe());
 }

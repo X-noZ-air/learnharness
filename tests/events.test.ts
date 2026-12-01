@@ -88,7 +88,6 @@ describe("eventsResponse (the SSE seam)", () => {
 		// The listener attached synchronously in start() — emit NOW lands
 		// as a queued chunk (no race, single-threaded).
 		emit("turn-started", { chatId: "chat_x" });
-		assert.equal(decode((await reader.read()).value!), ": open\n\n");
 		const { value, done } = await reader.read();
 		assert.equal(done, false);
 		assert.equal(
@@ -107,7 +106,6 @@ describe("eventsResponse (the SSE seam)", () => {
 		await r1.cancel(); // window one goes away
 		emit("turn-settled", { chatId: "chat_y" });
 		// window two still receives…
-		assert.equal(decode((await r2.read()).value!), ": open\n\n");
 		const { value } = await r2.read();
 		assert.match(decode(value!), /event: turn-settled/);
 		// …and window one's stream is finished — no frame, just done.
@@ -123,7 +121,6 @@ describe("eventsResponse (the SSE seam)", () => {
 		const res = eventsResponse();
 		const reader = res.body!.getReader();
 		emit("turn-settled", { chatId: "chat_z" });
-		assert.equal(decode((await reader.read()).value!), ": open\n\n");
 		await reader.read();
 		emit("chats-changed", {});
 		const { value, done } = await reader.read();

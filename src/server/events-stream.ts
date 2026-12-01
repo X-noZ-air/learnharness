@@ -30,6 +30,7 @@
  */
 import { subscribe, type ServerEvent } from "../core/events.ts";
 import { onShutdown } from "./shutdown.ts";
+import { sseResponse } from "./sse-response.ts";
 
 /** One window's subscription as an SSE Response. */
 export function eventsResponse(): Response {
@@ -75,7 +76,6 @@ export function eventsResponse(): Response {
 				stop();
 				try { controller.close(); } catch { /* the reader already left */ }
 			});
-			frame(": open\n\n");
 		},
 		cancel() {
 			// The view went away: drop the listener + timer. The bus keeps
@@ -83,11 +83,5 @@ export function eventsResponse(): Response {
 			teardown?.();
 		},
 	});
-	return new Response(stream, {
-		headers: {
-			"Content-Type": "text/event-stream",
-			"Cache-Control": "no-cache, no-transform",
-			"X-Accel-Buffering": "no",
-		},
-	});
+	return sseResponse(stream);
 }

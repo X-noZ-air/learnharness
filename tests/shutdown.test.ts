@@ -13,6 +13,7 @@ import { afterEach, describe, it } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { Agent } from "@earendil-works/pi-agent-core";
 import { pipeToNodeResponse } from "next/dist/server/pipe-readable.js";
+import { HEAD as eventsHead } from "../app/api/events/route.ts";
 import type { ServerEventListener } from "../src/core/events.ts";
 import { eventsResponse } from "../src/server/events-stream.ts";
 import { runPiTurn } from "../src/server/pi/ui-stream.ts";
@@ -22,7 +23,6 @@ import { runningTurn } from "../src/server/turn-runs.ts";
 
 afterEach(() => { resetShutdownForTests(); });
 
-const text = (chunk: Uint8Array) => new TextDecoder().decode(chunk);
 const busSize = () => (globalThis as { __lhEventBus?: Set<ServerEventListener> }).__lhEventBus?.size ?? 0;
 
 /** A turn that stays in flight until released. */
@@ -70,6 +70,15 @@ describe("shutdown registry", () => {
 });
 
 describe("long-lived streams end when the stop begins", () => {
+	it("answers HEAD for events without subscribing to the bus", () => {
+		const listeners = busSize();
+		const response = eventsHead();
+		assert.equal(response.status, 200);
+		assert.equal(response.headers.get("content-type"), "text/event-stream");
+		assert.equal(response.body, null);
+		assert.equal(busSize(), listeners);
+	});
+
 	it("the events stream closes, releases its bus listener and heartbeat", async (t) => {
 		const listeners = busSize();
 		const schedule = t.mock.method(globalThis, "setInterval");
@@ -77,7 +86,6 @@ describe("long-lived streams end when the stop begins", () => {
 		const reader = eventsResponse().body!.getReader();
 		assert.equal(busSize(), listeners + 1);
 		assert.equal(schedule.mock.callCount(), 1);
-		assert.equal(text((await reader.read()).value!), ": open\n\n");
 		const ended = reader.read();
 		beginShutdown();
 		assert.equal((await ended).done, true, "the connection ends so server.close() can finish");
@@ -141,8 +149,8 @@ it("releases a stalled Next.js stream after the shutdown grace period while othe
 	const ordinaryReady = Promise.withResolvers<ServerResponse>();
 	const server = http.createServer((request, response) => {
 		if (request.url === "/download") {
-			response.setHeader("Content-Type", "text/plain");
-			response.write("download ");
+			response.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+			response.write('{"download":"');
 			ordinaryReady.resolve(response);
 			return;
 		}
@@ -167,7 +175,7 @@ it("releases a stalled Next.js stream after the shutdown grace period while othe
 	const paused = createConnection(address.port, "127.0.0.1");
 	t.after(() => { paused.destroy(); });
 	paused.pause();
-	paused.write("GET /stream HTTP/1.1\r\nHost: localhost\r\n\r\n");
+	paused.write("GET /api/chats/shutdown/side-chats/answer?view=1 HTTP/1.1\r\nHost: localhost\r\n\r\n");
 
 	const ordinaryReply = fetch(`http://127.0.0.1:${address.port}/download`, {
 		headers: { Connection: "close" },
@@ -189,7 +197,7 @@ it("releases a stalled Next.js stream after the shutdown grace period while othe
 	await streamClosed;
 	assert.equal(stream.writableFinished, false);
 	assert.equal(ordinary.destroyed, false);
-	ordinary.end("finished");
-	assert.equal(await (await ordinaryReply).text(), "download finished");
+	ordinary.end('finished"}\n');
+	assert.deepEqual(await (await ordinaryReply).json(), { download: "finished" });
 	await serverClosed;
 });

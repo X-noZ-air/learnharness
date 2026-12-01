@@ -50,7 +50,7 @@ interface SideRun {
 export interface SideChatService {
 	list(chatId: string): { threads: SideChatThread[]; answering: Record<string, string> } | null;
 	ask(chatId: string, input: SideAskInput): Promise<Response>;
-	watch(chatId: string, threadId: string): Response;
+	watch(chatId: string, threadId: string, headOnly?: boolean): Response;
 	/** Pure snapshot, including current streamed text. The caller publishes
 	 * new deltas at model-request boundaries, without waiting for a helper. */
 	snapshot(chatId: string): SideChatThread[];
@@ -61,6 +61,7 @@ export interface SideChatService {
 }
 const runKey = (chatId: string, threadId: string) => `${chatId}\u0000${threadId}`;
 const encoder = new TextEncoder();
+const sideStreamHeaders = { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-cache, no-transform" };
 
 export function createSideChatService(deps: SideChatDeps): SideChatService {
 	const runs = new Map<string, SideRun>();
@@ -118,14 +119,18 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 			},
 			cancel() { detach(); }, // closing/reloading a view does not kill the call
 		});
-		return new Response(body, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-cache, no-transform" } });
+		return new Response(body, { headers: sideStreamHeaders });
 	}
 
-	function watch(chatId: string, threadId: string): Response {
+	function watch(chatId: string, threadId: string, headOnly = false): Response {
 		const record = deps.chatStore.getChat(chatId);
-		if (!record) return Response.json({ error: "Unknown chat" }, { status: 404 });
-		const thread = record.sideChats?.find((entry) => entry.id === threadId);
-		return thread ? responseFor(chatId, thread, runs.get(runKey(chatId, threadId))) : Response.json({ error: "Unknown side conversation" }, { status: 404 });
+		const thread = record?.sideChats?.find((entry) => entry.id === threadId);
+		if (!thread) {
+			return headOnly
+				? new Response(null, { status: 404, headers: { "Content-Type": "application/json" } })
+				: Response.json({ error: record ? "Unknown side conversation" : "Unknown chat" }, { status: 404 });
+		}
+		return headOnly ? new Response(null, { headers: sideStreamHeaders }) : responseFor(chatId, thread, runs.get(runKey(chatId, threadId)));
 	}
 
 	async function ask(chatId: string, input: SideAskInput): Promise<Response> {

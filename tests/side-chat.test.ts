@@ -485,6 +485,10 @@ describe("side chat service", () => {
 		faux.appendResponses([async () => (await gate, fauxAssistantMessage("finished after the stop began"))]);
 		const res = await service.ask(chatId, { anchor, text: "q", quotes: [] });
 		const threadId = chatStore.getChat(chatId)!.sideChats![0]!.id;
+		const head = service.watch(chatId, threadId, true);
+		assert.equal(head.status, 200);
+		assert.equal(head.headers.get("content-type"), res.headers.get("content-type"));
+		assert.equal(head.body, null);
 		const lines = readAll(res);
 		try {
 			beginShutdown();
