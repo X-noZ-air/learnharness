@@ -143,17 +143,19 @@ describe("long-lived streams end when the stop begins", () => {
 	});
 });
 
-it("releases a stalled Next.js stream after the shutdown grace period while other requests drain", { timeout: 5_000 }, async (t) => {
-	installShutdownHandling();
+it("releases a stalled Next.js stream accepted before shutdown hooks were installed", { timeout: 5_000 }, async (t) => {
+	const handlersReady = Promise.withResolvers<void>();
 	const streamReady = Promise.withResolvers<ServerResponse>();
 	const ordinaryReady = Promise.withResolvers<ServerResponse>();
-	const server = http.createServer((request, response) => {
+	const server = http.createServer(async (request, response) => {
 		if (request.url === "/download") {
 			response.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
 			response.write('{"download":"');
 			ordinaryReady.resolve(response);
 			return;
 		}
+		streamReady.resolve(response);
+		await handlersReady.promise;
 		response.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
 		const stream = new ReadableStream<Uint8Array>({
 			start(controller) {
@@ -161,7 +163,6 @@ it("releases a stalled Next.js stream after the shutdown grace period while othe
 				controller.enqueue(new Uint8Array(16 * 1024 * 1024));
 			},
 		});
-		streamReady.resolve(response);
 		void pipeToNodeResponse(stream, response).catch(() => {});
 	});
 	t.after(() => {
@@ -175,14 +176,17 @@ it("releases a stalled Next.js stream after the shutdown grace period while othe
 	const paused = createConnection(address.port, "127.0.0.1");
 	t.after(() => { paused.destroy(); });
 	paused.pause();
-	paused.write("GET /api/chats/shutdown/side-chats/answer?view=1 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+	paused.write("POST /api/chats/shutdown/side-chats HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n");
+	const stream = await streamReady.promise;
+	installShutdownHandling();
+	handlersReady.resolve();
 
 	const ordinaryReply = fetch(`http://127.0.0.1:${address.port}/download`, {
 		headers: { Connection: "close" },
 		signal: t.signal,
 	});
 	void ordinaryReply.catch(() => {});
-	const [stream, ordinary] = await Promise.all([streamReady.promise, ordinaryReady.promise]);
+	const ordinary = await ordinaryReady.promise;
 	while (!stream.writableNeedDrain) await setImmediate(undefined, { signal: t.signal });
 	const streamClosed = once(stream, "close", { signal: t.signal });
 	void streamClosed.catch(() => {});
