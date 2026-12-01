@@ -47,8 +47,8 @@ describe("shutdown registry", () => {
 			onShutdown(() => { throw new Error("bad closer"); });
 			onShutdown(() => calls.push("a"));
 			onShutdown(() => calls.push("b"));
-			assert.equal(beginShutdown(), true);
-			assert.equal(beginShutdown(), false, "a second signal does nothing");
+			beginShutdown();
+			beginShutdown();
 		} finally { console.error = quiet; }
 		assert.deepEqual(calls, ["a", "b"]);
 	});

@@ -78,10 +78,10 @@ export function onShutdown(close: () => void): () => void {
 	return () => { current.closers.delete(close); };
 }
 
-/** Run every closer once. False when shutdown has already begun. */
-export function beginShutdown(): boolean {
+/** Run every closer once. */
+export function beginShutdown(): void {
 	const current = state();
-	if (current.began) return false;
+	if (current.began) return;
 	current.began = true;
 	const closers = [...current.closers];
 	current.closers.clear();
@@ -89,7 +89,6 @@ export function beginShutdown(): boolean {
 	if (current.installed) {
 		current.streamSweep = setInterval(() => closePendingStreams(current.responses), STREAM_SHUTDOWN_GRACE_MS).unref();
 	}
-	return true;
 }
 
 /** Hook SIGTERM alongside Next.js. Idempotent per process. */
