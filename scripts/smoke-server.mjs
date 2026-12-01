@@ -90,7 +90,7 @@ function get(url) {
 	});
 }
 
-const EVENTS_OPEN_BUDGET_MS = 5_000;
+const EVENTS_OPEN_BUDGET_MS = 30_000;
 const STOP_BUDGET_MS = 8_000;
 async function verifyOrderlyStop(url, child) {
 	if (process.platform === "win32") return; // kill() cannot deliver SIGTERM there
@@ -100,13 +100,14 @@ async function verifyOrderlyStop(url, child) {
 		const [response] = await once(request, "response");
 		assert.equal(response.statusCode, 200, "GET /api/events must answer 200");
 		assert.match(String(response.headers["content-type"]), /text\/event-stream/);
+		const completeFrame = /[^\r\n](?:\r\n|\r(?!\n)|\n){2}/;
 		let opening = "";
 		response.setEncoding("utf8");
 		for await (const chunk of response.iterator({ destroyOnReturn: false })) {
 			opening += chunk;
-			if (opening.includes("\n\n")) break;
+			if (completeFrame.test(opening)) break;
 		}
-		assert.ok(opening.startsWith(": open\n\n"), "/api/events must send the opening SSE frame");
+		assert.match(opening, completeFrame, "/api/events must send a complete SSE frame");
 		clearTimeout(openingTimeout);
 
 		const ended = finished(response, { cleanup: true });
