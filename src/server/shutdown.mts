@@ -3,8 +3,7 @@
  * waiting for `server.close()` to finish. In an isolated reproduction on
  * werft-19e8d1e6daaa, the idle server exited 143 in under 50 ms, including
  * with an idle keep-alive socket. With one open `/api/events` stream it was
- * still running after 20 s and required SIGKILL. The maintenance-window
- * record for server-log:69a9eec3 does not identify the blocking connection.
+ * still running after 20 s and required SIGKILL.
  *
  * The law: every long-lived response registers a closer here and drops it
  * when it ends. On the first signal the closers run, which is exactly a view
@@ -16,10 +15,11 @@
  */
 
 import { channel } from "node:diagnostics_channel";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
 
 const KEY = Symbol.for("learnharness.shutdown");
 const requestStart = channel("http.server.request.start");
+const responseFinish = channel("http.server.response.finish");
 const STREAM_SHUTDOWN_GRACE_MS = 10_000;
 
 interface ShutdownState {
@@ -27,12 +27,13 @@ interface ShutdownState {
 	installed: boolean;
 	closers: Set<() => void>;
 	responses: Set<ServerResponse>;
+	drainingServers: Set<Server>;
 	streamSweep?: ReturnType<typeof setInterval>;
 }
 
 const state = (): ShutdownState => {
 	const holder = globalThis as typeof globalThis & { [KEY]?: ShutdownState };
-	return (holder[KEY] ??= { began: false, installed: false, closers: new Set(), responses: new Set() });
+	return (holder[KEY] ??= { began: false, installed: false, closers: new Set(), responses: new Set(), drainingServers: new Set() });
 };
 
 function trackResponse(message: unknown): void {
@@ -47,13 +48,29 @@ function trackResponse(message: unknown): void {
 	response.once("close", () => { responses.delete(response); });
 }
 
+function isStreamingResponse(response: ServerResponse): boolean {
+	const contentType = response.getHeader("content-type");
+	if (typeof contentType !== "string") return false;
+	const mediaType = contentType.split(";", 1)[0].trim().toLowerCase();
+	return mediaType === "text/event-stream" || mediaType === "application/x-ndjson";
+}
+
+function closeIdleAfterResponse(message: unknown): void {
+	const { server, response } = message as { server: Server; response: ServerResponse };
+	const current = state();
+	if (!current.drainingServers.has(server)) {
+		if (!current.responses.has(response) || !isStreamingResponse(response)) return;
+		current.drainingServers.add(server);
+	}
+	queueMicrotask(() => {
+		if (current.began && !server.listening) server.closeIdleConnections();
+	});
+}
+
 function closePendingStreams(responses: Set<ServerResponse>): void {
 	for (const response of responses) {
 		if (!response.socket || response.destroyed || response.writableFinished || !response.headersSent) continue;
-		const contentType = response.getHeader("content-type");
-		if (typeof contentType !== "string") continue;
-		const mediaType = contentType.split(";", 1)[0].trim().toLowerCase();
-		if (mediaType === "text/event-stream" || mediaType === "application/x-ndjson") response.destroy();
+		if (isStreamingResponse(response)) response.destroy();
 	}
 }
 
@@ -102,12 +119,13 @@ export function beginShutdown(): void {
 	const current = state();
 	if (current.began) return;
 	current.began = true;
+	if (current.installed) {
+		responseFinish.subscribe(closeIdleAfterResponse);
+		current.streamSweep = setInterval(() => closePendingStreams(current.responses), STREAM_SHUTDOWN_GRACE_MS).unref();
+	}
 	const closers = [...current.closers];
 	current.closers.clear();
 	for (const close of closers) run(close);
-	if (current.installed) {
-		current.streamSweep = setInterval(() => closePendingStreams(current.responses), STREAM_SHUTDOWN_GRACE_MS).unref();
-	}
 }
 
 function joinSigtermHandling(event: string | symbol): void {
@@ -133,6 +151,7 @@ export function resetShutdownForTests(): void {
 		process.off("newListener", joinSigtermHandling);
 		process.off("SIGTERM", beginShutdown);
 		requestStart.unsubscribe(trackResponse);
+		responseFinish.unsubscribe(closeIdleAfterResponse);
 		current.installed = false;
 	}
 	clearInterval(current.streamSweep);
@@ -140,4 +159,5 @@ export function resetShutdownForTests(): void {
 	current.began = false;
 	current.closers.clear();
 	current.responses.clear();
+	current.drainingServers.clear();
 }

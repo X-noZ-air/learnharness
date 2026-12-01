@@ -14,7 +14,7 @@ import { setImmediate } from "node:timers/promises";
 import type { Agent } from "@earendil-works/pi-agent-core";
 import { pipeToNodeResponse } from "next/dist/server/pipe-readable.js";
 import { GET as eventsGet, HEAD as eventsHead } from "../app/api/events/route.ts";
-import type { ServerEventListener } from "../src/core/events.ts";
+import { emit, type ServerEventListener } from "../src/core/events.ts";
 import { eventsResponse } from "../src/server/events-stream.ts";
 import { runPiTurn } from "../src/server/pi/ui-stream.ts";
 import { beginShutdown, installShutdownHandling, onShutdown, resetShutdownForTests } from "../src/server/shutdown.mts";
@@ -207,6 +207,39 @@ it("closes a browser reconnect queued when SIGTERM arrives during startup", { ti
 	assert.equal(await response.text(), "");
 	await closed.promise;
 });
+
+for (const keepAliveTimeout of [0, 120_000]) {
+	it(`closes the idle socket after SSE finishes with keep-alive timeout ${keepAliveTimeout}`, { timeout: 5_000 }, async (t) => {
+		installShutdownHandling();
+		const server = http.createServer({ keepAliveTimeout }, (_request, response) => {
+			response.setHeader("Content-Type", "text/event-stream");
+			const body = eventsResponse().body!;
+			void pipeToNodeResponse(body, response);
+			emit("chats-changed", {});
+		});
+		const agent = new http.Agent({ keepAlive: true });
+		t.after(() => {
+			agent.destroy();
+			server.close();
+			server.closeAllConnections();
+		});
+		server.listen(0, "127.0.0.1");
+		await once(server, "listening", { signal: t.signal });
+		const address = server.address();
+		assert.ok(address && typeof address !== "string");
+		const request = http.get({ host: "127.0.0.1", port: address.port, path: "/api/events", agent, signal: t.signal });
+		const [response] = await once(request, "response", { signal: t.signal });
+		const complete = once(response, "end", { signal: t.signal });
+		void complete.catch(() => {});
+		const [frame] = await once(response, "data", { signal: t.signal });
+		assert.match(String(frame), /event: chats-changed/);
+		assert.equal(response.complete, false);
+		const stopped = new Promise<void>((resolve) => { server.close(() => resolve()); });
+		beginShutdown();
+		await Promise.all([complete, stopped]);
+		assert.equal(response.complete, true);
+	});
+}
 
 it("releases a stalled Next.js stream accepted during startup after the grace period", { timeout: 5_000 }, async (t) => {
 	installShutdownHandling();

@@ -82,7 +82,6 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		let detach = () => {};
 		const body = new ReadableStream<Uint8Array>({
 			start(stream) {
-				if (signal?.aborted) { stream.close(); return; }
 				let closed = false;
 				let forgetDisconnect: (() => void) | undefined;
 				detach = () => {
