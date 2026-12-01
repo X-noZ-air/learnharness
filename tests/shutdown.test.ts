@@ -241,6 +241,92 @@ for (const keepAliveTimeout of [0, 120_000]) {
 	});
 }
 
+it("drains a pipelined request before closing its stream socket", { timeout: 5_000 }, async (t) => {
+	installShutdownHandling();
+	const streamFinished = Promise.withResolvers<void>();
+	const downloadReady = Promise.withResolvers<ServerResponse>();
+	const server = http.createServer({ keepAliveTimeout: 0 }, (request, response) => {
+		if (request.url === "/download") {
+			downloadReady.resolve(response);
+			return;
+		}
+		response.once("finish", () => streamFinished.resolve());
+		response.setHeader("Content-Type", "text/event-stream");
+		void pipeToNodeResponse(eventsResponse().body!, response);
+		emit("chats-changed", {});
+	});
+	t.after(() => {
+		server.close();
+		server.closeAllConnections();
+	});
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening", { signal: t.signal });
+	const address = server.address();
+	assert.ok(address && typeof address !== "string");
+	const client = createConnection(address.port, "127.0.0.1");
+	t.after(() => { client.destroy(); });
+	let wire = "";
+	client.setEncoding("utf8").on("data", (chunk: string) => { wire += chunk; });
+	const ended = once(client, "end", { signal: t.signal });
+	void ended.catch(() => {});
+	client.write("GET /api/events HTTP/1.1\r\nHost: localhost\r\n\r\nGET /download HTTP/1.1\r\nHost: localhost\r\n\r\n");
+	const ordinary = await downloadReady.promise;
+	const stopped = new Promise<void>((resolve) => { server.close(() => resolve()); });
+	beginShutdown();
+	await streamFinished.promise;
+	await setImmediate(undefined, { signal: t.signal });
+	assert.equal(ordinary.destroyed, false);
+	ordinary.end("download finished");
+	await Promise.all([ended, stopped]);
+	assert.match(wire, /event: chats-changed/);
+	assert.match(wire, /0\r\n\r\nHTTP\/1\.1 200 OK/);
+	assert.ok(wire.endsWith("download finished"));
+});
+
+it("finishes a buffered download on another socket when the events stream ends", { timeout: 5_000 }, async (t) => {
+	installShutdownHandling();
+	const downloadReady = Promise.withResolvers<ServerResponse>();
+	const bodySize = 16 * 1024 * 1024;
+	const server = http.createServer({ keepAliveTimeout: 0 }, (request, response) => {
+		if (request.url === "/download") {
+			response.setHeader("Content-Length", bodySize + 1);
+			response.write("a");
+			downloadReady.resolve(response);
+			return;
+		}
+		response.setHeader("Content-Type", "text/event-stream");
+		void pipeToNodeResponse(eventsResponse().body!, response);
+		emit("chats-changed", {});
+	});
+	const agent = new http.Agent({ keepAlive: true });
+	t.after(() => {
+		agent.destroy();
+		server.close();
+		server.closeAllConnections();
+	});
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening", { signal: t.signal });
+	const address = server.address();
+	assert.ok(address && typeof address !== "string");
+	const options = { host: "127.0.0.1", port: address.port, signal: t.signal };
+	const [download] = await once(http.get({ ...options, path: "/download", agent: false }), "response", { signal: t.signal });
+	const response = await downloadReady.promise;
+	const [events] = await once(http.get({ ...options, path: "/api/events", agent }), "response", { signal: t.signal });
+	const eventsEnded = once(events, "end", { signal: t.signal });
+	void eventsEnded.catch(() => {});
+	events.resume();
+	const stopped = new Promise<void>((resolve) => { server.close(() => resolve()); });
+	response.end(Buffer.alloc(bodySize));
+	assert.equal(response.writableEnded, true);
+	assert.equal(response.writableFinished, false);
+	beginShutdown();
+	await eventsEnded;
+	let received = 0;
+	for await (const chunk of download) received += chunk.length;
+	assert.equal(received, bodySize + 1);
+	await stopped;
+});
+
 it("releases a stalled Next.js stream accepted during startup after the grace period", { timeout: 5_000 }, async (t) => {
 	installShutdownHandling();
 	const handlersReady = Promise.withResolvers<void>();

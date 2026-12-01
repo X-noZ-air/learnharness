@@ -16,34 +16,43 @@
 
 import { channel } from "node:diagnostics_channel";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 
 const KEY = Symbol.for("learnharness.shutdown");
 const requestStart = channel("http.server.request.start");
 const responseFinish = channel("http.server.response.finish");
 const STREAM_SHUTDOWN_GRACE_MS = 10_000;
 
+interface SocketState {
+	pendingResponses: number;
+	closeWhenIdle: boolean;
+}
+
 interface ShutdownState {
 	began: boolean;
 	installed: boolean;
 	closers: Set<() => void>;
 	responses: Set<ServerResponse>;
-	drainingServers: Set<Server>;
+	sockets: WeakMap<Socket, SocketState>;
 	streamSweep?: ReturnType<typeof setInterval>;
 }
 
 const state = (): ShutdownState => {
 	const holder = globalThis as typeof globalThis & { [KEY]?: ShutdownState };
-	return (holder[KEY] ??= { began: false, installed: false, closers: new Set(), responses: new Set(), drainingServers: new Set() });
+	return (holder[KEY] ??= { began: false, installed: false, closers: new Set(), responses: new Set(), sockets: new WeakMap() });
 };
 
 function trackResponse(message: unknown): void {
-	const { request, response } = message as { request: IncomingMessage; response: ServerResponse };
+	const { request, response, socket } = message as { request: IncomingMessage; response: ServerResponse; socket: Socket };
+	const { responses, sockets } = state();
+	const connection = sockets.get(socket) ?? { pendingResponses: 0, closeWhenIdle: false };
+	connection.pendingResponses++;
+	sockets.set(socket, connection);
 	const pathname = request.url?.split("?", 1)[0] ?? "";
 	const streaming = request.method === "GET"
 		? pathname === "/api/events" || /^\/api\/chats\/[^/]+\/(?:stream|side-chats\/[^/]+)$/.test(pathname)
 		: request.method === "POST" && /^\/api\/chats\/[^/]+\/side-chats$/.test(pathname);
 	if (!streaming) return;
-	const { responses } = state();
 	responses.add(response);
 	response.once("close", () => { responses.delete(response); });
 }
@@ -55,15 +64,24 @@ function isStreamingResponse(response: ServerResponse): boolean {
 	return mediaType === "text/event-stream" || mediaType === "application/x-ndjson";
 }
 
-function closeIdleAfterResponse(message: unknown): void {
-	const { server, response } = message as { server: Server; response: ServerResponse };
+function finishResponse(message: unknown): void {
+	const { server, response, socket } = message as { server: Server; response: ServerResponse; socket: Socket };
 	const current = state();
-	if (!current.drainingServers.has(server)) {
-		if (!current.responses.has(response) || !isStreamingResponse(response)) return;
-		current.drainingServers.add(server);
+	const connection = current.sockets.get(socket);
+	if (!connection) return;
+	connection.pendingResponses--;
+	if (current.began && current.responses.has(response) && isStreamingResponse(response)) {
+		connection.closeWhenIdle = true;
+	}
+	if (connection.pendingResponses > 0) return;
+	if (!connection.closeWhenIdle) {
+		current.sockets.delete(socket);
+		return;
 	}
 	queueMicrotask(() => {
-		if (current.began && !server.listening) server.closeIdleConnections();
+		if (current.sockets.get(socket) !== connection || connection.pendingResponses > 0 || server.listening) return;
+		current.sockets.delete(socket);
+		socket.destroySoon();
 	});
 }
 
@@ -120,7 +138,6 @@ export function beginShutdown(): void {
 	if (current.began) return;
 	current.began = true;
 	if (current.installed) {
-		responseFinish.subscribe(closeIdleAfterResponse);
 		current.streamSweep = setInterval(() => closePendingStreams(current.responses), STREAM_SHUTDOWN_GRACE_MS).unref();
 	}
 	const closers = [...current.closers];
@@ -140,6 +157,7 @@ export function installShutdownHandling(): void {
 	if (current.installed) return;
 	current.installed = true;
 	requestStart.subscribe(trackResponse);
+	responseFinish.subscribe(finishResponse);
 	if (process.listenerCount("SIGTERM")) joinSigtermHandling("SIGTERM");
 	else process.on("newListener", joinSigtermHandling);
 }
@@ -151,7 +169,7 @@ export function resetShutdownForTests(): void {
 		process.off("newListener", joinSigtermHandling);
 		process.off("SIGTERM", beginShutdown);
 		requestStart.unsubscribe(trackResponse);
-		responseFinish.unsubscribe(closeIdleAfterResponse);
+		responseFinish.unsubscribe(finishResponse);
 		current.installed = false;
 	}
 	clearInterval(current.streamSweep);
@@ -159,5 +177,5 @@ export function resetShutdownForTests(): void {
 	current.began = false;
 	current.closers.clear();
 	current.responses.clear();
-	current.drainingServers.clear();
+	current.sockets = new WeakMap();
 }
