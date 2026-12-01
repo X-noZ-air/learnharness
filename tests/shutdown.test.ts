@@ -301,11 +301,11 @@ it("drains a pipelined request before closing its stream socket", { timeout: 5_0
 	assert.ok(wire.endsWith("download finished"));
 });
 
-it("finishes a buffered download on another socket when the events stream ends", { timeout: 5_000 }, async (t) => {
+it("finishes an in-flight keep-alive download and closes its socket during shutdown", { timeout: 5_000 }, async (t) => {
 	installShutdownHandling();
 	const downloadReady = Promise.withResolvers<ServerResponse>();
 	const bodySize = 16 * 1024 * 1024;
-	const server = http.createServer({ keepAliveTimeout: 0 }, (request, response) => {
+	const server = http.createServer({ keepAliveTimeout: 120_000 }, (request, response) => {
 		if (request.url === "/download") {
 			response.setHeader("Content-Length", bodySize + 1);
 			response.write("a");
@@ -327,9 +327,10 @@ it("finishes a buffered download on another socket when the events stream ends",
 	const address = server.address();
 	assert.ok(address && typeof address !== "string");
 	const options = { host: "127.0.0.1", port: address.port, signal: t.signal };
-	const [download] = await once(http.get({ ...options, path: "/download", agent: false }), "response", { signal: t.signal });
+	const [download] = await once(http.get({ ...options, path: "/download", agent }), "response", { signal: t.signal });
 	const response = await downloadReady.promise;
 	const [events] = await once(http.get({ ...options, path: "/api/events", agent }), "response", { signal: t.signal });
+	assert.notEqual(download.socket, events.socket);
 	const eventsEnded = once(events, "end", { signal: t.signal });
 	void eventsEnded.catch(() => {});
 	events.resume();

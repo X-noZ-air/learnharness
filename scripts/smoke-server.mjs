@@ -92,10 +92,13 @@ function get(url) {
 
 const EVENTS_OPEN_BUDGET_MS = 30_000;
 const STOP_BUDGET_MS = 8_000;
+const KEEP_ALIVE_TIMEOUT_MS = 120_000;
 async function verifyOrderlyStop(url, child) {
 	if (process.platform === "win32") return; // kill() cannot deliver SIGTERM there
-	const request = http.get(`${url}/api/events`);
+	const agent = new http.Agent({ keepAlive: true });
+	const request = http.get(`${url}/api/events`, { agent });
 	const openingTimeout = setTimeout(() => request.destroy(), EVENTS_OPEN_BUDGET_MS);
+	const stopTimeout = new AbortController();
 	try {
 		const [response] = await once(request, "response");
 		assert.equal(response.statusCode, 200, "GET /api/events must answer 200");
@@ -120,18 +123,20 @@ async function verifyOrderlyStop(url, child) {
 
 		const startedAt = Date.now();
 		const exit = once(child, "exit");
+		const socketClosed = once(response.socket, "close");
 		assert.ok(child.kill("SIGTERM"), "could not send SIGTERM to the server");
 		const outcome = await Promise.race([
-			Promise.all([exit, ended]),
-			delay(STOP_BUDGET_MS, null, { ref: false }),
+			Promise.all([exit, ended, socketClosed]),
+			delay(STOP_BUDGET_MS, null, { signal: stopTimeout.signal }),
 		]);
-		assert.ok(outcome, `/api/events did not close cleanly or the server did not exit within ${STOP_BUDGET_MS} ms of SIGTERM`);
+		assert.ok(outcome, `the stream, socket, and server did not all close within ${STOP_BUDGET_MS} ms of SIGTERM`);
 		const [[code, signal]] = outcome;
 		assert.equal(code, 143, `SIGTERM must end the server with status 143, got code ${code}, signal ${signal}`);
 		console.log(`[smoke-server] SIGTERM with an open window: stream ended and server exited ${code} after ${Date.now() - startedAt} ms`);
 	} finally {
 		clearTimeout(openingTimeout);
-		request.destroy();
+		stopTimeout.abort();
+		agent.destroy();
 	}
 }
 
@@ -199,6 +204,7 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 			...(ELECTRON_MODE ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
 			NODE_ENV: "production",
 			PORT: String(port),
+			KEEP_ALIVE_TIMEOUT: String(KEEP_ALIVE_TIMEOUT_MS),
 			HOSTNAME: "127.0.0.1",
 			LH_DATA_DIR: dataDir,
 			LH_AUTH_FILE: authFile,

@@ -23,31 +23,24 @@ const requestStart = channel("http.server.request.start");
 const responseFinish = channel("http.server.response.finish");
 const STREAM_SHUTDOWN_GRACE_MS = 10_000;
 
-interface SocketState {
-	pendingResponses: number;
-	closeWhenIdle: boolean;
-}
-
 interface ShutdownState {
 	began: boolean;
 	installed: boolean;
 	closers: Set<() => void>;
 	responses: Set<ServerResponse>;
-	sockets: WeakMap<Socket, SocketState>;
+	pendingResponses: WeakMap<Socket, number>;
 	streamSweep?: ReturnType<typeof setInterval>;
 }
 
 const state = (): ShutdownState => {
 	const holder = globalThis as typeof globalThis & { [KEY]?: ShutdownState };
-	return (holder[KEY] ??= { began: false, installed: false, closers: new Set(), responses: new Set(), sockets: new WeakMap() });
+	return (holder[KEY] ??= { began: false, installed: false, closers: new Set(), responses: new Set(), pendingResponses: new WeakMap() });
 };
 
 function trackResponse(message: unknown): void {
 	const { request, response, socket } = message as { request: IncomingMessage; response: ServerResponse; socket: Socket };
-	const { responses, sockets } = state();
-	const connection = sockets.get(socket) ?? { pendingResponses: 0, closeWhenIdle: false };
-	connection.pendingResponses++;
-	sockets.set(socket, connection);
+	const { responses, pendingResponses } = state();
+	pendingResponses.set(socket, (pendingResponses.get(socket) ?? 0) + 1);
 	const pathname = request.url?.split("?", 1)[0] ?? "";
 	const streaming = request.method === "GET"
 		? pathname === "/api/events" || /^\/api\/chats\/[^/]+\/(?:stream|side-chats\/[^/]+)$/.test(pathname)
@@ -65,23 +58,18 @@ function isStreamingResponse(response: ServerResponse): boolean {
 }
 
 function finishResponse(message: unknown): void {
-	const { server, response, socket } = message as { server: Server; response: ServerResponse; socket: Socket };
+	const { server, socket } = message as { server: Server; socket: Socket };
 	const current = state();
-	const connection = current.sockets.get(socket);
-	if (!connection) return;
-	connection.pendingResponses--;
-	if (current.began && current.responses.has(response) && isStreamingResponse(response)) {
-		connection.closeWhenIdle = true;
-	}
-	if (connection.pendingResponses > 0) return;
-	if (!connection.closeWhenIdle) {
-		current.sockets.delete(socket);
+	const pending = current.pendingResponses.get(socket);
+	if (pending === undefined) return;
+	if (pending > 1) {
+		current.pendingResponses.set(socket, pending - 1);
 		return;
 	}
+	current.pendingResponses.delete(socket);
+	if (!current.began) return;
 	queueMicrotask(() => {
-		if (current.sockets.get(socket) !== connection || connection.pendingResponses > 0 || server.listening) return;
-		current.sockets.delete(socket);
-		socket.destroySoon();
+		if (current.began && !server.listening && !current.pendingResponses.has(socket)) socket.destroySoon();
 	});
 }
 
@@ -182,5 +170,5 @@ export function resetShutdownForTests(): void {
 	current.began = false;
 	current.closers.clear();
 	current.responses.clear();
-	current.sockets = new WeakMap();
+	current.pendingResponses = new WeakMap();
 }
