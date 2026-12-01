@@ -23,7 +23,7 @@ import { effectiveSettings, stores } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { refreshConnectionCatalog } from "./model-catalog.ts";
 import { awaitCompaction } from "./compaction.ts";
-import { onShutdown } from "./shutdown.mts";
+import { onViewDisconnect } from "./shutdown.mts";
 
 export type SideStreamEvent =
 	| { type: "thread"; thread: SideChatThread }
@@ -49,8 +49,8 @@ interface SideRun {
 }
 export interface SideChatService {
 	list(chatId: string): { threads: SideChatThread[]; answering: Record<string, string> } | null;
-	ask(chatId: string, input: SideAskInput): Promise<Response>;
-	watch(chatId: string, threadId: string, headOnly?: boolean): Response;
+	ask(chatId: string, input: SideAskInput, signal?: AbortSignal): Promise<Response>;
+	watch(chatId: string, threadId: string, headOnly?: boolean, signal?: AbortSignal): Response;
 	/** Pure snapshot, including current streamed text. The caller publishes
 	 * new deltas at model-request boundaries, without waiting for a helper. */
 	snapshot(chatId: string): SideChatThread[];
@@ -78,42 +78,41 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		return { threads: record.sideChats ?? [], answering };
 	}
 
-	function responseFor(chatId: string, thread: SideChatThread, run?: SideRun): Response {
+	function responseFor(chatId: string, thread: SideChatThread, run?: SideRun, signal?: AbortSignal): Response {
 		let detach = () => {};
-		let forgetShutdown = () => {};
 		const body = new ReadableStream<Uint8Array>({
 			start(stream) {
+				if (signal?.aborted) { stream.close(); return; }
 				let closed = false;
+				let forgetDisconnect: (() => void) | undefined;
+				detach = () => {
+					closed = true;
+					forgetDisconnect?.();
+					run?.listeners.delete(listener);
+				};
 				const write = (event: SideStreamEvent) => {
-					if (!closed) { try { stream.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); } catch { closed = true; } }
+					if (!closed) { try { stream.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); } catch { detach(); } }
 				};
 				const close = () => {
 					if (closed) return;
-					closed = true;
-					forgetShutdown();
-					try { stream.close(); } catch { /* detached view */ }
+					detach();
+					stream.close();
 				};
 				const listener = (event: SideStreamEvent) => {
 					write(event);
-					if (event.type === "done" || event.type === "error") { run?.listeners.delete(listener); close(); }
+					if (event.type === "done" || event.type === "error") close();
 				};
+				if (run) forgetDisconnect = onViewDisconnect(signal, close);
+				if (closed) return;
 				write({ type: "thread", thread });
 				if (!run) { write({ type: "done", thread }); close(); return; }
 				write({ type: "text", text: run.text });
+				if (closed) return;
 				run.listeners.add(listener);
-				detach = () => { closed = true; forgetShutdown(); run.listeners.delete(listener); };
-				// The server stopping ends this view like a closed tab (the call
-				// runs on): Next.js waits for every open stream before it exits.
-				forgetShutdown = onShutdown(() => {
-					if (closed) return;
-					detach();
-					try { stream.close(); } catch { /* detached view */ }
-				});
 				void run.settled.then(() => {
 					if (closed) return;
 					const latest = deps.chatStore.getChat(chatId)?.sideChats?.find((entry) => entry.id === thread.id);
 					write(latest ? { type: "done", thread: latest } : { type: "error", error: "The session is gone." });
-					run.listeners.delete(listener);
 					close();
 				});
 			},
@@ -122,7 +121,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		return new Response(body, { headers: sideStreamHeaders });
 	}
 
-	function watch(chatId: string, threadId: string, headOnly = false): Response {
+	function watch(chatId: string, threadId: string, headOnly = false, signal?: AbortSignal): Response {
 		const record = deps.chatStore.getChat(chatId);
 		const thread = record?.sideChats?.find((entry) => entry.id === threadId);
 		if (!thread) {
@@ -130,10 +129,10 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 				? new Response(null, { status: 404, headers: { "Content-Type": "application/json" } })
 				: Response.json({ error: record ? "Unknown side conversation" : "Unknown chat" }, { status: 404 });
 		}
-		return headOnly ? new Response(null, { headers: sideStreamHeaders }) : responseFor(chatId, thread, runs.get(runKey(chatId, threadId)));
+		return headOnly ? new Response(null, { headers: sideStreamHeaders }) : responseFor(chatId, thread, runs.get(runKey(chatId, threadId)), signal);
 	}
 
-	async function ask(chatId: string, input: SideAskInput): Promise<Response> {
+	async function ask(chatId: string, input: SideAskInput, signal?: AbortSignal): Promise<Response> {
 		await deps.beforeAsk?.(chatId);
 		const initial = deps.chatStore.getChat(chatId);
 		if (!initial) return Response.json({ error: "Unknown chat" }, { status: 404 });
@@ -169,7 +168,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		const key = runKey(chatId, target.id);
 		const active = runs.get(key);
 		if (input.requestId && (active?.operationId === input.requestId || target.messages.some((message) => message.id === input.requestId || message.requestId === input.requestId))) {
-			return responseFor(chatId, target, active);
+			return responseFor(chatId, target, active, signal);
 		}
 		if (active) return Response.json({ error: "This side conversation is still being answered" }, { status: 409 });
 
@@ -246,7 +245,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 				run.listeners.clear();
 			}
 		});
-		return responseFor(chatId, thread, run);
+		return responseFor(chatId, thread, run, signal);
 	}
 
 	function snapshot(chatId: string): SideChatThread[] {

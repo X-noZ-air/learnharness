@@ -10,8 +10,8 @@ import { eventsResponse, sseResponse } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
-export function GET(): Response {
-	return eventsResponse();
+export function GET(request: Request): Response {
+	return eventsResponse(request.signal);
 }
 
 export function HEAD(): Response {

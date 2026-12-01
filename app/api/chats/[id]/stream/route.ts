@@ -24,5 +24,5 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 	if (!chat) return Response.json({ error: "Unknown chat" }, { status: 404 });
 	const handle = runningTurn(id);
 	if (!handle) return settledTurnResponse(id);
-	return piTurnResponse(handle);
+	return piTurnResponse(handle, req.signal);
 }

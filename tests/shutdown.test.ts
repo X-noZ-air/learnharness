@@ -13,7 +13,7 @@ import { afterEach, describe, it } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { Agent } from "@earendil-works/pi-agent-core";
 import { pipeToNodeResponse } from "next/dist/server/pipe-readable.js";
-import { HEAD as eventsHead } from "../app/api/events/route.ts";
+import { GET as eventsGet, HEAD as eventsHead } from "../app/api/events/route.ts";
 import type { ServerEventListener } from "../src/core/events.ts";
 import { eventsResponse } from "../src/server/events-stream.ts";
 import { runPiTurn } from "../src/server/pi/ui-stream.ts";
@@ -77,6 +77,36 @@ describe("long-lived streams end when the stop begins", () => {
 		assert.equal(response.headers.get("content-type"), "text/event-stream");
 		assert.equal(response.body, null);
 		assert.equal(busSize(), listeners);
+	});
+
+	it("detaches events requests aborted before or after creating an unread response", async () => {
+		const listeners = busSize();
+		for (const alreadyAborted of [true, false]) {
+			const client = new AbortController();
+			if (alreadyAborted) client.abort();
+			const response = eventsGet(new Request("http://test/api/events", { signal: client.signal }));
+			assert.equal(busSize(), listeners + (alreadyAborted ? 0 : 1));
+			client.abort();
+			assert.equal(busSize(), listeners);
+			assert.equal(await response.text(), "");
+		}
+	});
+
+	it("detaches an unread preparing view before handoff without aborting the turn", async (t) => {
+		const preparation = claimPreparingTurn("aborted-preparation-view");
+		assert.ok(preparation);
+		const client = new AbortController();
+		const abort = t.mock.fn();
+		const subscribe = t.mock.fn(() => new ReadableStream<Uint8Array>());
+		try {
+			const stream = runningTurn("aborted-preparation-view")!.subscribe(client.signal);
+			client.abort();
+			preparation.handoff({ subscribe, abort });
+			assert.equal(subscribe.mock.callCount(), 0);
+			assert.equal(abort.mock.callCount(), 0);
+			assert.equal(preparation.signal.aborted, false);
+			assert.equal((await stream.getReader().read()).done, true);
+		} finally { preparation.finish(); }
 	});
 
 	it("the events stream closes, releases its bus listener and heartbeat", async (t) => {

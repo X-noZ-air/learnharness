@@ -78,6 +78,25 @@ export function onShutdown(close: () => void): () => void {
 	return () => { current.closers.delete(close); };
 }
 
+export function onViewDisconnect(signal: AbortSignal | undefined, close: () => void): () => void {
+	if (signal?.aborted) {
+		close();
+		return () => {};
+	}
+	let forgetShutdown = () => {};
+	const forget = () => {
+		signal?.removeEventListener("abort", disconnect);
+		forgetShutdown();
+	};
+	const disconnect = () => {
+		forget();
+		close();
+	};
+	signal?.addEventListener("abort", disconnect, { once: true });
+	forgetShutdown = onShutdown(disconnect);
+	return forget;
+}
+
 /** Run every closer once. */
 export function beginShutdown(): void {
 	const current = state();

@@ -7,7 +7,7 @@
 import type { PiTurnHandle } from "./pi/ui-stream.ts";
 import { beginTurn, endTurn, handoffTurn, isTurnOwner } from "./turn-liveness.ts";
 import { registerTurn, runningTurn, settledTurnResponse, unregisterTurn } from "./turn-runs.ts";
-import { onShutdown } from "./shutdown.mts";
+import { onViewDisconnect } from "./shutdown.mts";
 
 export interface TurnPreparation {
 	readonly signal: AbortSignal;
@@ -28,7 +28,7 @@ export function claimPreparingTurn(chatId: string): TurnPreparation | null {
 	const waiting = new Set<() => void>();
 
 	const outer: PiTurnHandle = {
-		subscribe() {
+		subscribe(signal) {
 			let cancelled = false;
 			let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 			let resolveReady!: (reader: ReadableStreamDefaultReader<Uint8Array> | null) => void;
@@ -51,8 +51,10 @@ export function claimPreparingTurn(chatId: string): TurnPreparation | null {
 			};
 			// Detach this view from whatever it is attached to. Shared by a
 			// reader that leaves and by the server stopping.
+			let forgetDisconnect: (() => void) | undefined;
 			const detach = async (reason?: unknown) => {
 				cancelled = true;
+				forgetDisconnect?.();
 				waiting.delete(connect);
 				resolveReady(null);
 				const source = reader;
@@ -62,12 +64,11 @@ export function claimPreparingTurn(chatId: string): TurnPreparation | null {
 					finally { source.releaseLock(); }
 				}
 			};
-			let forgetShutdown: (() => void) | undefined;
 			return new ReadableStream<Uint8Array>({
 				start(controller) {
 					// A view still waiting for the teacher has no inner stream to end
 					// on shutdown, so it ends itself (no [DONE]: the turn lives on).
-					forgetShutdown = onShutdown(() => {
+					forgetDisconnect = onViewDisconnect(signal, () => {
 						if (cancelled) return;
 						try { controller.close(); } catch { /* already closed */ }
 						void detach().catch(() => {});
@@ -83,21 +84,17 @@ export function claimPreparingTurn(chatId: string): TurnPreparation | null {
 						const { value, done } = await source.read();
 						if (cancelled) return;
 						if (done) {
-							forgetShutdown?.();
+							forgetDisconnect?.();
 							reader = undefined;
 							source.releaseLock();
 							controller.close();
 						} else controller.enqueue(value);
 					} catch (error) {
 						if (!cancelled) controller.error(error);
-						reader?.releaseLock();
-						reader = undefined;
+						await detach(error).catch(() => {});
 					}
 				},
-				async cancel(reason) {
-					forgetShutdown?.();
-					await detach(reason);
-				},
+				cancel: detach,
 			});
 		},
 		abort() {
