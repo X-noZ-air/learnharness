@@ -3,7 +3,7 @@ import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-c
 import { ToolCallIdUniquifier } from "./call-ids.ts";
 import type { ChatGPTRequestCycle } from "../../agent/chatgpt-request-cycle.ts";
 import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
-import { onShutdown } from "../shutdown.ts";
+import { onShutdown } from "../shutdown.mts";
 import { sseResponse } from "../sse-response.ts";
 
 /**

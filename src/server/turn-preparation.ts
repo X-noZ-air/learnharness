@@ -7,7 +7,7 @@
 import type { PiTurnHandle } from "./pi/ui-stream.ts";
 import { beginTurn, endTurn, handoffTurn, isTurnOwner } from "./turn-liveness.ts";
 import { registerTurn, runningTurn, settledTurnResponse, unregisterTurn } from "./turn-runs.ts";
-import { onShutdown } from "./shutdown.ts";
+import { onShutdown } from "./shutdown.mts";
 
 export interface TurnPreparation {
 	readonly signal: AbortSignal;

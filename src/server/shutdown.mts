@@ -11,18 +11,20 @@
  * going away (a turn keeps its own lifecycle, EventSource reconnects, the turn
  * stream recovery refetches the record), then `server.close()` can finish.
  *
- * The state lives on `globalThis` because the instrumentation hook and the
+ * The state lives on `globalThis` because the server bootstrap and the
  * route handlers are separate bundles with separate module instances.
  */
 
-import { ServerResponse } from "node:http";
+import { channel } from "node:diagnostics_channel";
+import type { IncomingMessage, ServerResponse } from "node:http";
 
 const KEY = Symbol.for("learnharness.shutdown");
+const requestStart = channel("http.server.request.start");
 const STREAM_SHUTDOWN_GRACE_MS = 10_000;
 
 interface ShutdownState {
 	began: boolean;
-	restoreWriteHead?: () => void;
+	installed: boolean;
 	closers: Set<() => void>;
 	responses: Set<ServerResponse>;
 	streamSweep?: ReturnType<typeof setInterval>;
@@ -30,11 +32,11 @@ interface ShutdownState {
 
 const state = (): ShutdownState => {
 	const holder = globalThis as typeof globalThis & { [KEY]?: ShutdownState };
-	return (holder[KEY] ??= { began: false, closers: new Set(), responses: new Set() });
+	return (holder[KEY] ??= { began: false, installed: false, closers: new Set(), responses: new Set() });
 };
 
-function trackResponse(response: ServerResponse): void {
-	const request = response.req;
+function trackResponse(message: unknown): void {
+	const { request, response } = message as { request: IncomingMessage; response: ServerResponse };
 	const pathname = request.url?.split("?", 1)[0] ?? "";
 	const streaming = request.method === "GET"
 		? pathname === "/api/events" || /^\/api\/chats\/[^/]+\/(?:stream|side-chats\/[^/]+)$/.test(pathname)
@@ -84,34 +86,35 @@ export function beginShutdown(): void {
 	const closers = [...current.closers];
 	current.closers.clear();
 	for (const close of closers) run(close);
-	if (current.restoreWriteHead) {
+	if (current.installed) {
 		current.streamSweep = setInterval(() => closePendingStreams(current.responses), STREAM_SHUTDOWN_GRACE_MS).unref();
 	}
+}
+
+function joinSigtermHandling(event: string | symbol): void {
+	if (event !== "SIGTERM") return;
+	process.off("newListener", joinSigtermHandling);
+	process.prependListener("SIGTERM", beginShutdown);
 }
 
 /** Hook SIGTERM alongside Next.js. Idempotent per process. */
 export function installShutdownHandling(): void {
 	const current = state();
-	if (current.restoreWriteHead) return;
-	const writeHead = ServerResponse.prototype.writeHead;
-	ServerResponse.prototype.writeHead = new Proxy(writeHead, {
-		apply(target, response: ServerResponse, args) {
-			const result = Reflect.apply(target, response, args);
-			trackResponse(response);
-			return result;
-		},
-	});
-	current.restoreWriteHead = () => { ServerResponse.prototype.writeHead = writeHead; };
-	process.on("SIGTERM", beginShutdown);
+	if (current.installed) return;
+	current.installed = true;
+	requestStart.subscribe(trackResponse);
+	if (process.listenerCount("SIGTERM")) joinSigtermHandling("SIGTERM");
+	else process.on("newListener", joinSigtermHandling);
 }
 
 /** Test seam: release the shutdown registry and its process hooks between cases. */
 export function resetShutdownForTests(): void {
 	const current = state();
-	if (current.restoreWriteHead) {
+	if (current.installed) {
+		process.off("newListener", joinSigtermHandling);
 		process.off("SIGTERM", beginShutdown);
-		current.restoreWriteHead();
-		current.restoreWriteHead = undefined;
+		requestStart.unsubscribe(trackResponse);
+		current.installed = false;
 	}
 	clearInterval(current.streamSweep);
 	current.streamSweep = undefined;

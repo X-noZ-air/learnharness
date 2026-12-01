@@ -17,7 +17,7 @@ import { HEAD as eventsHead } from "../app/api/events/route.ts";
 import type { ServerEventListener } from "../src/core/events.ts";
 import { eventsResponse } from "../src/server/events-stream.ts";
 import { runPiTurn } from "../src/server/pi/ui-stream.ts";
-import { beginShutdown, installShutdownHandling, onShutdown, resetShutdownForTests } from "../src/server/shutdown.ts";
+import { beginShutdown, installShutdownHandling, onShutdown, resetShutdownForTests } from "../src/server/shutdown.mts";
 import { claimPreparingTurn } from "../src/server/turn-preparation.ts";
 import { runningTurn } from "../src/server/turn-runs.ts";
 
@@ -143,7 +143,43 @@ describe("long-lived streams end when the stop begins", () => {
 	});
 });
 
-it("releases a stalled Next.js stream accepted before shutdown hooks were installed", { timeout: 5_000 }, async (t) => {
+it("closes a browser reconnect queued when SIGTERM arrives during startup", { timeout: 5_000 }, async (t) => {
+	const handlersReady = Promise.withResolvers<void>();
+	const arrived = Promise.withResolvers<void>();
+	const closed = Promise.withResolvers<void>();
+	const server = http.createServer(async (_request, response) => {
+		arrived.resolve();
+		await handlersReady.promise;
+		response.setHeader("Content-Type", "text/event-stream");
+		await pipeToNodeResponse(eventsResponse().body!, response);
+	});
+	const stopHttp = () => { server.close(() => closed.resolve()); };
+	t.after(() => {
+		process.off("SIGTERM", stopHttp);
+		server.close();
+		server.closeAllConnections();
+	});
+	installShutdownHandling();
+	server.listen(0, "127.0.0.1", () => { process.on("SIGTERM", stopHttp); });
+	await once(server, "listening", { signal: t.signal });
+	const address = server.address();
+	assert.ok(address && typeof address !== "string");
+	const reply = fetch(`http://127.0.0.1:${address.port}/api/events`, {
+		headers: { Connection: "close" },
+		signal: t.signal,
+	});
+	void reply.catch(() => {});
+	await arrived.promise;
+	process.emit("SIGTERM", "SIGTERM");
+	handlersReady.resolve();
+	const response = await reply;
+	assert.equal(response.status, 200);
+	assert.equal(await response.text(), "");
+	await closed.promise;
+});
+
+it("releases a stalled Next.js stream accepted during startup after the grace period", { timeout: 5_000 }, async (t) => {
+	installShutdownHandling();
 	const handlersReady = Promise.withResolvers<void>();
 	const streamReady = Promise.withResolvers<ServerResponse>();
 	const ordinaryReady = Promise.withResolvers<ServerResponse>();
@@ -178,7 +214,6 @@ it("releases a stalled Next.js stream accepted before shutdown hooks were instal
 	paused.pause();
 	paused.write("POST /api/chats/shutdown/side-chats HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n");
 	const stream = await streamReady.promise;
-	installShutdownHandling();
 	handlersReady.resolve();
 
 	const ordinaryReply = fetch(`http://127.0.0.1:${address.port}/download`, {

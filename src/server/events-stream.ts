@@ -26,10 +26,10 @@
  *
  * The one other end is the server stopping: Next.js waits for every
  * connection before it exits, so this channel closes itself on SIGTERM
- * (shutdown.ts) and the client's EventSource reconnects to the next process.
+ * (shutdown.mts) and the client's EventSource reconnects to the next process.
  */
 import { subscribe, type ServerEvent } from "../core/events.ts";
-import { onShutdown } from "./shutdown.ts";
+import { onShutdown } from "./shutdown.mts";
 import { sseResponse } from "./sse-response.ts";
 
 /** One window's subscription as an SSE Response. */

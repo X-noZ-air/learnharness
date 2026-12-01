@@ -170,4 +170,14 @@ for (const asset of [
 	}
 }
 
+for (const file of ["scripts/install-shutdown.mjs", "src/server/shutdown.mts"]) {
+	copyTree(path.join(ROOT, file), path.join(STANDALONE, file));
+}
+const entry = path.join(STANDALONE, "server.js");
+const launcher = 'import("./scripts/install-shutdown.mjs").then(() => import("./next-server.js")).catch((error) => { console.error(error); process.exitCode = 1; });\n';
+if (fs.readFileSync(entry, "utf8") !== launcher) {
+	fs.renameSync(entry, path.join(STANDALONE, "next-server.js"));
+	fs.writeFileSync(entry, launcher);
+}
+
 console.log("[build-server] server payload ready:", STANDALONE);

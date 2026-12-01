@@ -478,7 +478,7 @@ describe("side chat service", () => {
 	});
 
 	it("the server stopping ends an open answer stream and the call runs on", async () => {
-		const { beginShutdown, resetShutdownForTests } = await import("../src/server/shutdown.ts");
+		const { beginShutdown, resetShutdownForTests } = await import("../src/server/shutdown.mts");
 		const { service, chatId, anchor, faux } = setup();
 		let release!: () => void;
 		const gate = new Promise<void>((r) => (release = r));

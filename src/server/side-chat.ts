@@ -23,7 +23,7 @@ import { effectiveSettings, stores } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { refreshConnectionCatalog } from "./model-catalog.ts";
 import { awaitCompaction } from "./compaction.ts";
-import { onShutdown } from "./shutdown.ts";
+import { onShutdown } from "./shutdown.mts";
 
 export type SideStreamEvent =
 	| { type: "thread"; thread: SideChatThread }
