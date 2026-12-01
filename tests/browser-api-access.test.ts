@@ -4,6 +4,7 @@
  * and a cross-site check on writes. None of this is user authentication.
  */
 import assert from "node:assert/strict";
+import { execSync, type ExecSyncOptionsWithStringEncoding } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { NextRequest } from "next/server";
@@ -119,10 +120,34 @@ describe("proxy", () => {
 });
 
 describe("package scripts", () => {
-	it("serve on loopback unless the developer passes a later -H", () => {
-		const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { scripts: { dev: string; start: string; "desktop:dev": string } };
+	it("configures the development and desktop development launchers", () => {
+		const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { scripts: { dev: string; "desktop:dev": string } };
 		assert.match(scripts.dev, /^npm run plugins:build-core && npm run plugins:build-authoring && next dev -H localhost\b/);
-		assert.match(scripts.start, /^next start -H localhost\b/);
 		assert.match(scripts["desktop:dev"], /"npm run dev"/);
+	});
+
+	it("npm start binds to loopback unless the caller passes a later -H", () => {
+		// Observe the real listener and exit before Next loads the production build.
+		const observeAddress = Buffer.from(`
+import { writeSync } from "node:fs";
+import { Server } from "node:http";
+const listen = Server.prototype.listen;
+Server.prototype.listen = function (...args) {
+	this.prependOnceListener("listening", () => {
+		writeSync(1, this.address().address + "\\n");
+		process.exit(0);
+	});
+	return listen.apply(this, args);
+};
+`).toString("base64");
+		const options: ExecSyncOptionsWithStringEncoding = {
+			cwd: new URL("../", import.meta.url),
+			encoding: "utf8",
+			env: { ...process.env, NODE_ENV: "production", NODE_OPTIONS: `--import=data:text/javascript;base64,${observeAddress}` },
+			timeout: 10_000,
+		};
+		const address = execSync("npm --silent start -- --port 0", options).trim();
+		assert.ok(["127.0.0.1", "::1"].includes(address), `Expected a loopback listener, got ${address}`);
+		assert.equal(execSync("npm --silent start -- --port 0 -H 0.0.0.0", options).trim(), "0.0.0.0");
 	});
 });
