@@ -171,6 +171,24 @@ describe("long-lived streams end when the stop begins", () => {
 			assert.equal(prep.isCurrent(), true, "preparation itself is untouched");
 		} finally { prep.finish(); }
 	});
+
+	it("a view handed off to a running teacher ends without a shutdown error", async (t) => {
+		const prep = claimPreparingTurn("shutdown-after-handoff")!;
+		const { agent, release } = stalledAgent();
+		const log = t.mock.method(console, "error", () => {});
+		try {
+			const reader = runningTurn("shutdown-after-handoff")!.subscribe().getReader();
+			prep.handoff(runPiTurn({ agent, onFinish() {} }));
+			const pending = reader.read();
+			beginShutdown();
+			assert.equal((await pending).done, true);
+			assert.equal(log.mock.callCount(), 0);
+			assert.equal(prep.isCurrent(), true);
+		} finally {
+			release();
+			prep.finish();
+		}
+	});
 });
 
 it("closes a browser reconnect queued when SIGTERM arrives during startup", { timeout: 5_000 }, async (t) => {

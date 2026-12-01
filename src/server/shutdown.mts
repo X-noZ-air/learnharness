@@ -88,6 +88,7 @@ function finishResponse(message: unknown): void {
 function closePendingStreams(responses: Set<ServerResponse>): void {
 	for (const response of responses) {
 		if (!response.socket || response.destroyed || response.writableFinished || !response.headersSent) continue;
+		/* After the grace period, a stalled stream socket may close with an HTTP/1.1 pipelined request still queued to keep shutdown below systemd's 90-second limit. */
 		if (isStreamingResponse(response)) response.destroy();
 	}
 }
@@ -119,11 +120,15 @@ export function onViewDisconnect(signal: AbortSignal | undefined, close: () => v
 		return () => {};
 	}
 	let forgetShutdown = () => {};
+	let active = true;
 	const forget = () => {
+		if (!active) return;
+		active = false;
 		signal?.removeEventListener("abort", disconnect);
 		forgetShutdown();
 	};
 	const disconnect = () => {
+		if (!active) return;
 		forget();
 		close();
 	};
