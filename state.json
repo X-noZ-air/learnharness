@@ -27,7 +27,7 @@
     "upstream_tag": "v0.8.0"
   },
   "last_successful_base_sha": "fc8d9a1dfd8f945e40ea2f9cfd4bcb78a748ba91",
-  "last_successful_poll_at": "2026-12-05T23:19:35+00:00",
+  "last_successful_poll_at": "2026-12-06T04:05:18+00:00",
   "outcome": {
     "candidate_commit": null,
     "details": {
