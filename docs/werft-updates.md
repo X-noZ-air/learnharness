@@ -82,7 +82,7 @@ The Git history of the state branch retains prior outcomes.
 | `moved_tag`, `vanished_tag`, `vanished_release` | The recorded upstream identity changed or disappeared. |
 | `non_descendant` | The release or the target branch lost required ancestry. |
 | `merge_conflict` | Git could not build a clean candidate. |
-| `automation_changed` | Upstream changed protected automation files. The record names the files. |
+| `automation_changed` | Upstream changed protected automation files. The record names the files and every run prints the review and adoption steps. |
 | `unknown_runtime_target` | The release introduced an unrecognized Node or platform requirement. |
 | `red_checks`, `unexpected_check_run` | Required tests failed or the run could not be attributed to the exact candidate. |
 | `earlier_release_found` | A lower stable tag appeared during CI. It is processed before the postponed candidate. |
@@ -95,6 +95,13 @@ checks on the same candidate and pull request. Repair conflicts or review
 automation/runtime changes through a feature pull request that updates the
 poller's protected-file or runtime policy for the exact reviewed release. Keep
 the state branch as the source of the pinned upstream identities.
+
+To verify a protected automation refusal, dispatch **Werft upstream updates**
+on the branch under test with only `verify_automation_refusal` set to the
+published tag, for example `v0.8.0`. The read-only job compares the tag with
+the production seed `v0.7.0` and passes when the automation policy refuses it.
+This job only fetches upstream release data and Git objects. It never writes
+the journal or publishes a candidate.
 
 ## Isolated replay
 
