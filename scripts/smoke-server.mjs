@@ -250,6 +250,11 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 		if (boot !== 200) throw new Error(`server never answered 200 on ${url} (last status: ${boot})`);
 		console.log(`[smoke-server] boot ok: GET / → 200 (${url})`);
 
+		const homeResponse = await fetch(url, { signal: AbortSignal.timeout(5000) });
+		assert.match(await homeResponse.text(), /<link\b(?=[^>]*\brel="icon")(?=[^>]*\bhref="\/favicon\.ico(?:\?[^"]*)?")[^>]*>/,
+			"The standalone home page must link its browser tab icon");
+		assert.equal(await get(url + "/favicon.ico"), 200, "The standalone must serve its browser tab icon");
+
 		// 2) API surface: every probe must be 200.
 		for (const route of PROBES) {
 			const status = await get(url + route);

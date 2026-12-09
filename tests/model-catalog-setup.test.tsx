@@ -63,7 +63,7 @@ async function render(children: React.ReactNode) {
 async function answer(index: number, body: ModelCatalogResponse | null) { await act(async () => requests[index]!.resolve(body ? Response.json(body) : new Response("unavailable", { status: 503 }))); }
 function element(testid: string) { const e = document.querySelector<HTMLElement>(`[data-testid="${testid}"]`); assert.ok(e, testid); return e; }
 async function click(testid: string) { await act(async () => element(testid).click()); }
-const fastRow = () => document.querySelector<HTMLButtonElement>('[data-testid="model-menu-fast"]');
+const fastButton = () => document.querySelector<HTMLButtonElement>('[data-testid="stats-fast"]');
 function levels() { return [...document.querySelectorAll('[data-testid^="thinking-option-"]')].map((e) => e.textContent); }
 async function warm(body = catalog()) { await render(<Reader />); await answer(0, body); }
 
@@ -423,13 +423,11 @@ test("a confirmed Fast write survives a delayed session read and keeps inherited
 	await render(<><Reader /><StatsBar turns={[]} chatId="fixture" /></>);
 	await act(async () => notifySettingsSaved("models"));
 	assert.equal(readCount, 2);
-	await click("stats-model");
-	await click("model-menu-fast");
-	await click("stats-model");
-	assert.match(fastRow()?.textContent ?? "", /Fast Mode.*On/);
+	await click("stats-fast");
+	assert.match(fastButton()?.textContent ?? "", /^Fast On$/);
 	await act(async () => delayed.resolve(Response.json({})));
 	assert.deepEqual(write, { fastMode: true });
-	assert.match(fastRow()?.textContent ?? "", /Fast Mode.*On/);
+	assert.match(fastButton()?.textContent ?? "", /^Fast On$/);
 });
 
 test("overlapping chat writes reread the saved model after a stale Fast response", async () => {
@@ -462,8 +460,7 @@ test("overlapping chat writes reread the saved model after a stale Fast response
 		return fallback(input, init);
 	};
 	await render(<StatsBar chatId="fixture" turns={[]} />);
-	await click("stats-model");
-	await click("model-menu-fast");
+	await click("stats-fast");
 	const stale = saved;
 	await click("stats-model");
 	await click("model-option-claude-opus-5-5");
@@ -471,8 +468,7 @@ test("overlapping chat writes reread the saved model after a stale Fast response
 	assert.equal(reads, 1);
 	await act(async () => fastResponse.resolve(Response.json({ settings: stale })));
 	assert.match(element("stats-model").textContent ?? "", /claude-opus-5-5/);
-	await click("stats-model");
-	assert.equal(fastRow() !== null, false);
+	assert.equal(fastButton() !== null, false);
 	assert.equal(reads, 2);
 });
 
@@ -506,42 +502,35 @@ test("the Fast toggle stays disabled after a failed chat settings refresh", asyn
 		return fallback(input, init);
 	};
 	await render(<StatsBar chatId="fixture" turns={[]} />);
-	await click("stats-model");
-	await click("model-menu-fast");
+	await click("stats-fast");
 	await act(async () => window.dispatchEvent(new CustomEvent("lh:kbd-cycle-thinking")));
 	assert.equal(saved.thinkingLevel, "low");
 	saved = { ...saved, fastMode: true };
 	await act(async () => fastWrite.resolve(Response.json({ settings: saved })));
 	assert.equal(refreshes.length, 1);
-	await click("stats-model");
-	assert.equal(fastRow()?.disabled, true);
+	assert.equal(fastButton()?.disabled, true);
 	assert.equal(element("stats-thinking").hasAttribute("disabled"), false);
-	await click("model-menu-fast");
+	await click("stats-fast");
 	assert.deepEqual(fastWrites, [true]);
 	await act(async () => refreshes[0]!.resolve(new Response(null, { status: 503 })));
 	const alert = document.querySelector('[role="alert"]');
 	assert.match(alert?.textContent ?? "", /Could not confirm Fast Mode/);
 	assert.equal(Boolean(alert?.querySelector("button")), false);
-	assert.equal(fastRow()?.disabled, true);
-	const search = element("model-search");
-	Object.assign(search, { selectionStart: 0, selectionEnd: 0 });
-	for (const key of ["ArrowUp", "Enter"]) await act(async () => {
-		search.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key }));
-	});
+	assert.equal(fastButton()?.disabled, true);
 	assert.equal(refreshes.length, 1);
 	assert.deepEqual(fastWrites, [true]);
 	await act(async () => notifySettingsSaved("models"));
 	assert.equal(refreshes.length, 2);
-	assert.equal(fastRow()?.disabled, true);
+	assert.equal(fastButton()?.disabled, true);
 	await act(async () => refreshes[1]!.resolve(Response.json({ settings: saved })));
-	assert.equal(fastRow()?.disabled, false);
-	assert.match(fastRow()?.textContent ?? "", /Fast Mode.*On/);
+	assert.equal(fastButton()?.disabled, false);
+	assert.match(fastButton()?.textContent ?? "", /^Fast On$/);
 	assert.equal(Boolean(document.querySelector('[role="alert"]')), false);
-	await click("model-menu-fast");
+	await click("stats-fast");
 	assert.deepEqual(fastWrites, [true, false]);
 });
 
-test("the model shortcut and arrow navigation can toggle Fast for the active priority model", async () => {
+test("Fast is a single toggle beside effort for the active priority model", async () => {
 	installFetch();
 	const body = catalog();
 	const priority = { ...a, provider: "chatgpt", fastServiceTier: "priority" as const };
@@ -559,28 +548,22 @@ test("the model shortcut and arrow navigation can toggle Fast for the active pri
 		return fallback(input, init);
 	};
 	await render(<StatsBar turns={[]} />);
-	assert.equal(Boolean(document.querySelector('[aria-label="Fast Mode"]')), false, "Fast is offered through the existing model menu only");
-	const openModelMenu = () => act(async () => { window.dispatchEvent(new CustomEvent("lh:kbd-open-model-picker")); });
-	await openModelMenu();
-	const search = element("model-search");
-	Object.assign(search, { selectionStart: 0, selectionEnd: 0 });
-	assert.equal(document.activeElement, search);
-	assert.match(fastRow()?.textContent ?? "", /Fast Mode.*Off/);
-	assert.match(fastRow()?.textContent ?? "", /uses more of your ChatGPT quota/);
-	const press = (key: string) => act(async () => {
-		const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
-		search.dispatchEvent(Object.assign(event, { key }));
-		assert.equal(event.defaultPrevented, true);
-	});
-	await press("ArrowUp");
-	assert.deepEqual(writes, []);
-	await press("Enter");
-	assert.deepEqual(writes, [{ strong: { fastMode: true } }]);
-	await openModelMenu();
-	assert.match(fastRow()?.textContent ?? "", /Fast Mode.*On/);
+	assert.equal(element("stats-thinking").nextElementSibling, fastButton());
+	assert.equal(fastButton()?.getAttribute("aria-label"), "Fast");
+	assert.equal(fastButton()?.getAttribute("aria-pressed"), "false");
+	assert.match(fastButton()?.textContent ?? "", /^Fast Off$/);
+	await click("stats-fast");
+	assert.equal(fastButton()?.getAttribute("aria-pressed"), "true");
+	assert.match(fastButton()?.textContent ?? "", /^Fast On$/);
+	await act(async () => window.dispatchEvent(new CustomEvent("lh:kbd-open-model-picker")));
+	assert.equal(document.activeElement, element("model-search"));
+	assert.equal(document.querySelectorAll('[aria-label="Fast"]').length, 1);
+	await click("stats-fast");
+	assert.equal(fastButton()?.getAttribute("aria-pressed"), "false");
+	assert.deepEqual(writes, [{ strong: { fastMode: true } }, { strong: { fastMode: false } }]);
 	strong = { model: { provider: "chatgpt", id: b.id } };
 	await act(async () => notifySettingsSaved("models"));
-	assert.equal(fastRow() !== null, false);
+	assert.equal(fastButton() !== null, false);
 });
 
 test("OpenCode's saved shared credential names both Pi providers without changing addable-provider semantics", () => {

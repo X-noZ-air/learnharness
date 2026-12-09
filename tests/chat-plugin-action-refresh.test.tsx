@@ -167,8 +167,7 @@ for (const fastSave of ["none", "saved", "failed"] as const) test(`steer fallbac
     await submit("Start the turn");
     assert.deepEqual(posts, ["Start the turn"]);
     if (fastSave !== "none") {
-      await mounted.click(doc.querySelector<HTMLElement>('[data-testid="stats-model"]')!);
-      await mounted.click(doc.querySelector<HTMLElement>('[data-testid="model-menu-fast"]')!);
+      await mounted.click(doc.querySelector<HTMLElement>('[data-testid="stats-fast"]')!);
       assert.equal(fastWrites, 1);
     }
     await submit("Steer this turn");

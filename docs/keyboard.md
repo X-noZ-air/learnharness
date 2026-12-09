@@ -139,9 +139,7 @@ submission conventions above.
   drawer](#focus-and-esc).
 - **Model search menus:** focus stays in search. **↑/↓** walk filtered results
   without wrap. The first ↓ starts at the top and the first ↑ at the bottom.
-  When available, **Fast Mode** is the last row with an empty search. Use an
-  arrow key to highlight it, then press **Enter** to toggle it. With no row
-  highlighted, **Enter** picks the first model. Editing the query resets the
+  With no row highlighted, **Enter** picks the first model. Editing the query resets the
   highlight. Menus without a search field instead move button focus with wrapping
   **↑/↓**, support **Home/End**, and use native **Enter** activation.
 - **Find (Mod+F):** in the graph, focuses node search; with the chains view

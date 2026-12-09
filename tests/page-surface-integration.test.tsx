@@ -102,12 +102,10 @@ for (const saved of [true, false]) it(`a new draft waits for the Strong Fast wri
 	let fastWrites = 0;
 	const createdWithFast: boolean[] = [];
 	await withPage(pages[1]!, async f => {
-		const openModelMenu = () => act(async () => f.document.querySelector<HTMLButtonElement>('[data-testid="stats-model"]')!.click());
-		const fastRow = () => f.document.querySelector<HTMLButtonElement>('[data-testid="model-menu-fast"]');
+		const fastButton = () => f.document.querySelector<HTMLButtonElement>('[data-testid="stats-fast"]');
 		try {
-			await openModelMenu();
-			assert.match(fastRow()?.textContent ?? "", /Fast Mode.*On/);
-			await act(async () => fastRow()!.click());
+			assert.match(fastButton()?.textContent ?? "", /^Fast On$/);
+			await act(async () => fastButton()!.click());
 			assert.equal(fastWrites, 1);
 			await f.render("/chat/new", false, <NewSession initialConfigured />);
 			await act(async () => window.dispatchEvent(new CustomEvent("lh:kbd-cycle-thinking")));
@@ -129,12 +127,11 @@ for (const saved of [true, false]) it(`a new draft waits for the Strong Fast wri
 				return;
 			}
 			assert.deepEqual(createdWithFast, [false]);
-			await openModelMenu();
-			assert.equal(fastRow()?.disabled, true);
+			assert.equal(fastButton()?.disabled, true);
 			assert.equal(f.document.querySelector<HTMLButtonElement>('[data-testid="stats-thinking"]')?.disabled, false);
 			await act(async () => finishRead());
-			assert.match(fastRow()?.textContent ?? "", /Fast Mode.*Off/);
-			assert.equal(fastRow()?.disabled, false);
+			assert.match(fastButton()?.textContent ?? "", /^Fast Off$/);
+			assert.equal(fastButton()?.disabled, false);
 		} finally { await act(async () => { finishFast(); finishRead(); }); }
 	}, async (input, init) => {
 		if (input === "/api/models") return Response.json({

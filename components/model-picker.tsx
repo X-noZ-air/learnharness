@@ -362,14 +362,7 @@ export function ModelControl({ chatId, onModelChange, modelSettingsRef }: {
 		setError(null);
 		if (kind === "model") refresh();
 	};
-	const fastMode = fastAvailable ? {
-		checked: override?.fastMode === true,
-		disabled: savingFast || savingModel,
-		onToggle: () => {
-			setOpen(null);
-			apply(entry.provider, entry.id, storedLevel, override?.fastMode !== true);
-		},
-	} : undefined;
+	const fastOn = override?.fastMode === true;
 	const fastFeedback = (fastError || fastRefreshFailed) && <>
 		{fastError && <div>{fastError}</div>}
 		{fastRefreshFailed && <div>Could not confirm Fast Mode.</div>}
@@ -378,8 +371,9 @@ export function ModelControl({ chatId, onModelChange, modelSettingsRef }: {
 	return (
 		<div
 			ref={containerRef}
-			className="relative flex min-w-0 items-center gap-1.5 narrow:max-w-1/2"
+			className={`relative flex min-w-0 items-center gap-1.5 ${fastAvailable ? "ml-auto max-w-full" : "narrow:max-w-1/2"}`}
 			data-testid="model-control"
+			data-fast-available={fastAvailable || undefined}
 		>
 			<Hint
 				label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
@@ -412,6 +406,22 @@ export function ModelControl({ chatId, onModelChange, modelSettingsRef }: {
 				>{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</ModelPickerPill>
 			</Hint>
 
+			{fastAvailable && (
+				<Hint label="Fast Mode uses more of your ChatGPT quota.">
+					<ModelPickerPill
+						data-testid="stats-fast"
+						className="shrink-0 whitespace-nowrap aria-pressed:border-ring aria-pressed:bg-accent disabled:opacity-50 narrow:min-h-11 narrow:min-w-11"
+						aria-label="Fast"
+						aria-pressed={fastOn}
+						disabled={savingFast || savingModel}
+						onClick={() => {
+							setOpen(null);
+							apply(entry.provider, entry.id, storedLevel, !fastOn);
+						}}
+					>Fast {fastOn ? "On" : "Off"}</ModelPickerPill>
+				</Hint>
+			)}
+
 			{open === null && fastFeedback && <div role="alert" className="absolute right-0 bottom-full mb-1 w-max max-w-[calc(100vw-3rem)] rounded-md border bg-card p-2 text-xs text-destructive">{fastFeedback}</div>}
 
 			{/* The shared dropdown body (extracted 2026-09-20): the agent
@@ -431,7 +441,6 @@ export function ModelControl({ chatId, onModelChange, modelSettingsRef }: {
 						effectiveId={effectiveId}
 						effectiveProvider={effectiveProvider}
 						onPick={pickModel}
-						fastMode={fastMode}
 						footer={
 							catalog && catalog.models.length === 0
 								? "No models — add a provider key in Keys"
