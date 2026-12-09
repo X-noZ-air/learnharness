@@ -278,6 +278,40 @@ def classify(repo, base_sha, previous, release, replay):
         raise Refusal("automation_changed", "check_automation", files=paths)
 
 
+def automation_review_message(tag, paths):
+    files = "\n".join(f"  - {json.dumps(path)}" for path in paths)
+    return (
+        f"Upstream {tag} requires review of protected automation:\n{files}\n"
+        "Review workflow triggers, permissions, secrets and external calls, and check "
+        "what the changed scripts execute during CI and release builds.\n"
+        "After review, use a feature pull request targeting werft to adopt the reviewed "
+        "files and update the poller policy for this exact release ID and commit SHA. "
+        "Resolve any merge conflicts and run feature CI before merging. "
+        "Then dispatch Werft upstream updates on werft to resume the backlog."
+    )
+
+
+def verify_automation_refusal(tag):
+    if not STABLE.fullmatch(tag) or version(tag) <= version(SEED["tag"]):
+        raise RuntimeError(f"Verification requires a stable release newer than {SEED['tag']}")
+    upstream = GitHub(UPSTREAM, os.environ.get("GH_TOKEN"))
+    releases = stable_releases(upstream)
+    if tag not in releases:
+        raise RuntimeError(f"{tag} is not a published stable upstream release")
+    release = resolve_release(upstream, tag, releases[tag])
+    repo = Repository("")
+    repo.upstream_tag(SEED)
+    repo.upstream_tag(release)
+    try:
+        classify(repo, None, SEED, release, replay=False)
+    except Refusal as failure:
+        if str(failure) != "automation_changed":
+            raise
+        print(automation_review_message(tag, failure.details["files"]), flush=True)
+        return 0
+    raise RuntimeError(f"Expected {tag} to be refused for changing protected automation")
+
+
 def strict_guard(api, branch):
     rules = api.request(f"rules/branches/{urllib.parse.quote(branch)}")
     strict_status = any(
@@ -560,6 +594,8 @@ def record_refusal(api, journal, failure, current_tag):
         "upstream_tag": tag, "candidate_commit": sha, "details": failure.details,
         "recorded_at": now(), "run_url": target_url,
     }
+    if str(failure) == "automation_changed":
+        print(automation_review_message(tag, failure.details["files"]), flush=True)
     previous = journal.data["last_refusal"]
     if previous and all(previous[key] == refusal[key] for key in (
         "reason", "step", "upstream_tag", "candidate_commit", "details",
@@ -634,4 +670,8 @@ def main():
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--verify-automation-refusal":
+        sys.exit(verify_automation_refusal(sys.argv[2]))
+    if len(sys.argv) != 1:
+        sys.exit("Usage: update.py [--verify-automation-refusal TAG]")
     sys.exit(main())
