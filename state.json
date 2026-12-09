@@ -9,13 +9,21 @@
   "last_refusal": {
     "candidate_commit": null,
     "details": {
-      "error": "git push failed: error: failed to push some refs to 'https://github.com/X-noZ-air/learnharness.git'"
+      "files": [
+        ".github/workflows/discord-progress.yml",
+        ".github/workflows/notify-website-announcement.yml",
+        "scripts/build-server.mjs",
+        "scripts/smoke-plan-labels.mjs",
+        "scripts/smoke-plugin-browser.mjs",
+        "scripts/smoke-plugin-runtime.mjs",
+        "scripts/sync-community-catalog.ts"
+      ]
     },
-    "reason": "operation_failed",
-    "recorded_at": "2026-12-08T13:39:14+00:00",
-    "run_url": "https://github.com/X-noZ-air/learnharness/actions/runs/48072436475",
+    "reason": "automation_changed",
+    "recorded_at": "2026-12-09T00:23:12+00:00",
+    "run_url": "https://github.com/X-noZ-air/learnharness/actions/runs/48195480630",
     "state": "refused",
-    "step": "update",
+    "step": "check_automation",
     "upstream_tag": "v0.8.0"
   },
   "last_successful_base_sha": "fc8d9a1dfd8f945e40ea2f9cfd4bcb78a748ba91",
@@ -23,13 +31,21 @@
   "outcome": {
     "candidate_commit": null,
     "details": {
-      "error": "git push failed: error: failed to push some refs to 'https://github.com/X-noZ-air/learnharness.git'"
+      "files": [
+        ".github/workflows/discord-progress.yml",
+        ".github/workflows/notify-website-announcement.yml",
+        "scripts/build-server.mjs",
+        "scripts/smoke-plan-labels.mjs",
+        "scripts/smoke-plugin-browser.mjs",
+        "scripts/smoke-plugin-runtime.mjs",
+        "scripts/sync-community-catalog.ts"
+      ]
     },
-    "reason": "operation_failed",
-    "recorded_at": "2026-12-08T13:39:14+00:00",
-    "run_url": "https://github.com/X-noZ-air/learnharness/actions/runs/48072436475",
+    "reason": "automation_changed",
+    "recorded_at": "2026-12-09T00:23:12+00:00",
+    "run_url": "https://github.com/X-noZ-air/learnharness/actions/runs/48195480630",
     "state": "refused",
-    "step": "update",
+    "step": "check_automation",
     "upstream_tag": "v0.8.0"
   },
   "postponed_candidates": {},
