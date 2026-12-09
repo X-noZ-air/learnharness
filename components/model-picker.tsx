@@ -415,16 +415,14 @@ export function ModelControl({ chatId, onModelChange, modelSettingsRef }: {
 			</Hint>
 
 			{fastMode && (
-				<Hint label="Fast Mode uses more of your ChatGPT quota.">
-					<ModelPickerPill
-						data-testid="stats-fast"
-						className="shrink-0 whitespace-nowrap aria-pressed:border-ring aria-pressed:bg-accent disabled:opacity-50 narrow:min-h-11 narrow:min-w-11"
-						aria-label="Fast"
-						aria-pressed={fastMode.checked}
-						disabled={fastMode.disabled}
-						onClick={fastMode.onToggle}
-					>Fast {fastMode.checked ? "On" : "Off"}</ModelPickerPill>
-				</Hint>
+				<ModelPickerPill
+					data-testid="stats-fast"
+					className="shrink-0 whitespace-nowrap aria-pressed:border-ring aria-pressed:bg-accent disabled:opacity-50 narrow:min-h-11 narrow:min-w-11"
+					aria-label="Fast"
+					aria-pressed={fastMode.checked}
+					disabled={fastMode.disabled}
+					onClick={fastMode.onToggle}
+				>Fast {fastMode.checked ? "On" : "Off"}</ModelPickerPill>
 			)}
 
 			{open === null && fastFeedback && <div role="alert" className="absolute right-0 bottom-full mb-1 w-max max-w-[calc(100vw-3rem)] rounded-md border bg-card p-2 text-xs text-destructive">{fastFeedback}</div>}
