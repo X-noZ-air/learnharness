@@ -363,6 +363,14 @@ export function ModelControl({ chatId, onModelChange, modelSettingsRef }: {
 		if (kind === "model") refresh();
 	};
 	const fastOn = override?.fastMode === true;
+	const fastMode = fastAvailable ? {
+		checked: fastOn,
+		disabled: savingFast || savingModel,
+		onToggle: () => {
+			setOpen(null);
+			apply(entry.provider, entry.id, storedLevel, !fastOn);
+		},
+	} : undefined;
 	const fastFeedback = (fastError || fastRefreshFailed) && <>
 		{fastError && <div>{fastError}</div>}
 		{fastRefreshFailed && <div>Could not confirm Fast Mode.</div>}
@@ -406,19 +414,16 @@ export function ModelControl({ chatId, onModelChange, modelSettingsRef }: {
 				>{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</ModelPickerPill>
 			</Hint>
 
-			{fastAvailable && (
+			{fastMode && (
 				<Hint label="Fast Mode uses more of your ChatGPT quota.">
 					<ModelPickerPill
 						data-testid="stats-fast"
 						className="shrink-0 whitespace-nowrap aria-pressed:border-ring aria-pressed:bg-accent disabled:opacity-50 narrow:min-h-11 narrow:min-w-11"
 						aria-label="Fast"
-						aria-pressed={fastOn}
-						disabled={savingFast || savingModel}
-						onClick={() => {
-							setOpen(null);
-							apply(entry.provider, entry.id, storedLevel, !fastOn);
-						}}
-					>Fast {fastOn ? "On" : "Off"}</ModelPickerPill>
+						aria-pressed={fastMode.checked}
+						disabled={fastMode.disabled}
+						onClick={fastMode.onToggle}
+					>Fast {fastMode.checked ? "On" : "Off"}</ModelPickerPill>
 				</Hint>
 			)}
 
@@ -441,6 +446,7 @@ export function ModelControl({ chatId, onModelChange, modelSettingsRef }: {
 						effectiveId={effectiveId}
 						effectiveProvider={effectiveProvider}
 						onPick={pickModel}
+						fastMode={fastMode}
 						footer={
 							catalog && catalog.models.length === 0
 								? "No models — add a provider key in Keys"

@@ -5,9 +5,12 @@ import { after, afterEach, test } from "node:test";
 import { installModalDom } from "./modal-dom.ts";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { SetupDialog } from "../components/setup-dialog.tsx";
+import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { AgentSection } from "../components/settings/agent-section.tsx";
+import { ModelMenuList } from "../components/settings/model-menu.tsx";
 import { providerKeyLabel, classifyKeys } from "../components/settings/keys-section.tsx";
 import { useModelCatalog } from "../components/model-catalog.ts";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
@@ -22,6 +25,7 @@ Object.assign(globalThis, {
 	CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true,
 });
 after(installModalDom(dom));
+Object.assign(dom.window, { getSelection: () => ({ anchorNode: null, focusNode: null, anchorOffset: 0, focusOffset: 0 }) });
 dom.window.HTMLElement.prototype.scrollIntoView = () => {};
 const originalFetch = globalThis.fetch;
 let root: Root | undefined;
@@ -63,6 +67,11 @@ async function render(children: React.ReactNode) {
 async function answer(index: number, body: ModelCatalogResponse | null) { await act(async () => requests[index]!.resolve(body ? Response.json(body) : new Response("unavailable", { status: 503 }))); }
 function element(testid: string) { const e = document.querySelector<HTMLElement>(`[data-testid="${testid}"]`); assert.ok(e, testid); return e; }
 async function click(testid: string) { await act(async () => element(testid).click()); }
+async function pressKey(target: HTMLElement, key: string, ctrlKey = false) {
+	const event = new window.Event("keydown", { bubbles: true, cancelable: true });
+	Object.assign(event, { key, ctrlKey });
+	await act(async () => { target.dispatchEvent(event); });
+}
 const fastButton = () => document.querySelector<HTMLButtonElement>('[data-testid="stats-fast"]');
 function levels() { return [...document.querySelectorAll('[data-testid^="thinking-option-"]')].map((e) => e.textContent); }
 async function warm(body = catalog()) { await render(<Reader />); await answer(0, body); }
@@ -530,7 +539,7 @@ test("the Fast toggle stays disabled after a failed chat settings refresh", asyn
 	assert.deepEqual(fastWrites, [true, false]);
 });
 
-test("Fast is a single toggle beside effort for the active priority model", async () => {
+test("the Fast button beside effort and the keyboard model menu share the saved preference", async () => {
 	installFetch();
 	const body = catalog();
 	const priority = { ...a, provider: "chatgpt", fastServiceTier: "priority" as const };
@@ -547,7 +556,12 @@ test("Fast is a single toggle beside effort for the active priority model", asyn
 		if (input === "/api/settings" || input === "/api/settings/models") return Response.json({ settings: { models: { strong } } });
 		return fallback(input, init);
 	};
-	await render(<StatsBar turns={[]} />);
+	const router = { bfcacheId: "model-picker-fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, prefetch() {} };
+	await render(<AppRouterContext.Provider value={router}>
+		<KeyboardShortcuts />
+		<textarea data-testid="composer-input" />
+		<StatsBar turns={[]} />
+	</AppRouterContext.Provider>);
 	assert.equal(element("stats-thinking").nextElementSibling, fastButton());
 	assert.equal(fastButton()?.getAttribute("aria-label"), "Fast");
 	assert.equal(fastButton()?.getAttribute("aria-pressed"), "false");
@@ -555,15 +569,37 @@ test("Fast is a single toggle beside effort for the active priority model", asyn
 	await click("stats-fast");
 	assert.equal(fastButton()?.getAttribute("aria-pressed"), "true");
 	assert.match(fastButton()?.textContent ?? "", /^Fast On$/);
-	await act(async () => window.dispatchEvent(new CustomEvent("lh:kbd-open-model-picker")));
-	assert.equal(document.activeElement, element("model-search"));
-	assert.equal(document.querySelectorAll('[aria-label="Fast"]').length, 1);
-	await click("stats-fast");
+	const composer = element("composer-input");
+	composer.focus();
+	await pressKey(composer, "k", true);
+	const search = element("model-search");
+	assert.equal(document.activeElement, search);
+	assert.match(element("model-menu-fast").textContent ?? "", /On/);
+	await pressKey(search, "ArrowUp");
+	await pressKey(search, "Enter");
+	assert.equal(document.querySelector('[data-testid="model-menu"]'), null);
 	assert.equal(fastButton()?.getAttribute("aria-pressed"), "false");
+	assert.match(fastButton()?.textContent ?? "", /^Fast Off$/);
 	assert.deepEqual(writes, [{ strong: { fastMode: true } }, { strong: { fastMode: false } }]);
 	strong = { model: { provider: "chatgpt", id: b.id } };
 	await act(async () => notifySettingsSaved("models"));
 	assert.equal(fastButton() !== null, false);
+});
+
+test("the first ArrowUp after the model catalog shrinks selects the last remaining row", async () => {
+	const picked: ModelCatalogEntry[] = [];
+	const menu = (models: ModelCatalogEntry[]) => <ModelMenuList
+		models={models}
+		effectiveId={undefined}
+		onPick={(model) => picked.push(model)}
+	/>;
+	await render(menu([a, b, { ...a, id: "x-model" }, { ...a, id: "z-model" }]));
+	const search = element("model-search");
+	await pressKey(search, "ArrowUp");
+	await render(menu([a, b]));
+	await pressKey(search, "ArrowUp");
+	await pressKey(search, "Enter");
+	assert.deepEqual(picked, [a]);
 });
 
 test("OpenCode's saved shared credential names both Pi providers without changing addable-provider semantics", () => {
