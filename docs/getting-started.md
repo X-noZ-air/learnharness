@@ -17,7 +17,7 @@ Optional web search supports Tavily, Brave, Exa, Firecrawl, and hosted Ollama se
 
 ### Fast Mode
 
-Use the **Fast** button next to the composer's thinking effort selector to turn Fast Mode on or off. The button appears when the ChatGPT subscription catalog offers the priority tier for the selected model. Fast Mode can speed up foreground replies in the main conversation and uses more of your ChatGPT quota. Side conversations and background work, including compaction, use their usual tier.
+Use the **Fast** button next to the composer's thinking effort selector to turn Fast Mode on or off. The button shows **Fast On** or **Fast Off** and appears when the ChatGPT subscription catalog offers the priority tier for the selected model. Fast Mode can speed up foreground replies in the main conversation and uses more of your ChatGPT quota. Side conversations and background work, including compaction, use their usual tier. For the keyboard path to the same setting, see [model menu keyboard controls](keyboard.md#search-and-menus).
 
 On Home or in a draft, the switch sets the Strong default for newly created sessions. In an existing session, it saves the choice for that session. Fast Mode starts off unless a saved setting enables it. Changing to a different model through the picker resets the preference. If a Fast Mode save blocks sending and fails, your draft stays in the composer.
 

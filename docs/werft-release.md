@@ -6,8 +6,10 @@ server. Each release records its exact Node version and module ABI in
 `release-metadata.json`. The workflow runs typechecking, tests and lint on Linux
 x64. Before publication, the standalone smoke initializes the provider runtime
 offline from the extracted archive, then boots the extracted server with Node
-and a throwaway profile. It checks the archived native PDF and SVG renderers,
-the core plugins, and a browser session backed by a synthetic loopback model.
+and a throwaway profile. It verifies that the home page links a favicon and
+that the linked URL serves the complete `app/favicon.ico` byte for byte. It
+also checks the archived native PDF and SVG renderers, the core plugins, and a
+browser session backed by a synthetic loopback model.
 
 [Werft candidate CI](../.github/workflows/ci.yml) separately starts the built
 standalone with Node and submits real demo jobs with a fixture provider. It
