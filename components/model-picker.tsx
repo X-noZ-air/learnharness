@@ -362,12 +362,13 @@ export function ModelControl({ chatId, onModelChange, modelSettingsRef }: {
 		setError(null);
 		if (kind === "model") refresh();
 	};
+	const fastOn = override?.fastMode === true;
 	const fastMode = fastAvailable ? {
-		checked: override?.fastMode === true,
+		checked: fastOn,
 		disabled: savingFast || savingModel,
 		onToggle: () => {
 			setOpen(null);
-			apply(entry.provider, entry.id, storedLevel, override?.fastMode !== true);
+			apply(entry.provider, entry.id, storedLevel, !fastOn);
 		},
 	} : undefined;
 	const fastFeedback = (fastError || fastRefreshFailed) && <>
@@ -378,8 +379,9 @@ export function ModelControl({ chatId, onModelChange, modelSettingsRef }: {
 	return (
 		<div
 			ref={containerRef}
-			className="relative flex min-w-0 items-center gap-1.5 narrow:max-w-1/2"
+			className={`relative flex min-w-0 items-center gap-1.5 ${fastAvailable ? "ml-auto max-w-full" : "narrow:max-w-1/2"}`}
 			data-testid="model-control"
+			data-fast-available={fastAvailable || undefined}
 		>
 			<Hint
 				label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
@@ -411,6 +413,17 @@ export function ModelControl({ chatId, onModelChange, modelSettingsRef }: {
 					aria-expanded={open === "thinking"}
 				>{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</ModelPickerPill>
 			</Hint>
+
+			{fastMode && (
+				<ModelPickerPill
+					data-testid="stats-fast"
+					className="shrink-0 whitespace-nowrap aria-pressed:border-ring aria-pressed:bg-accent disabled:opacity-50 narrow:min-h-11 narrow:min-w-11"
+					aria-label="Fast"
+					aria-pressed={fastMode.checked}
+					disabled={fastMode.disabled}
+					onClick={fastMode.onToggle}
+				>Fast {fastMode.checked ? "On" : "Off"}</ModelPickerPill>
+			)}
 
 			{open === null && fastFeedback && <div role="alert" className="absolute right-0 bottom-full mb-1 w-max max-w-[calc(100vw-3rem)] rounded-md border bg-card p-2 text-xs text-destructive">{fastFeedback}</div>}
 

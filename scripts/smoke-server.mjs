@@ -29,6 +29,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { finished } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { verifyFavicon } from "./lib/standalone-favicon-smoke.mjs";
 import { probeEnv, verifyDemoRuntime } from "./smoke-demo-runtime.mjs";
 import { verifyProviderRuntime } from "./smoke-provider-runtime.mjs";
 import { createPluginSmokeFixture, verifyPluginServer } from "./smoke-plugin-runtime.mjs";
@@ -249,6 +250,8 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 		}
 		if (boot !== 200) throw new Error(`server never answered 200 on ${url} (last status: ${boot})`);
 		console.log(`[smoke-server] boot ok: GET / → 200 (${url})`);
+
+		await verifyFavicon(url, fs.readFileSync(path.join(ROOT, "app", "favicon.ico")));
 
 		// 2) API surface: every probe must be 200.
 		for (const route of PROBES) {

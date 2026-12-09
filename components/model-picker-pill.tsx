@@ -8,6 +8,6 @@ export function ModelPickerPill({ children, className, ...props }: ComponentProp
 	return <button type="button" {...props}
 		className={cn("flex items-center gap-1.5 rounded-full border bg-card/85 px-2.5 py-1 font-ui text-xs shadow-lg backdrop-blur transition-colors hover:border-border hover:bg-muted", className)}>
 		<span className="text-card-foreground">{children}</span>
-		<span aria-hidden className="text-xs text-muted-foreground">▾</span>
+		{props["aria-pressed"] === undefined && <span aria-hidden className="text-xs text-muted-foreground">▾</span>}
 	</button>;
 }

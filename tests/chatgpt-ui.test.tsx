@@ -32,8 +32,7 @@ function Reader({ id }: { id: string }) {
  return <span data-testid={id}>{catalog ? [...catalogLimits(catalog).keys()].join(",") : "unavailable"}</span>;
 }
 async function mount(children: React.ReactNode) { host = document.createElement("div"); document.body.append(host); root = createRoot(host); await act(async () => root!.render(<InteractionLayersProvider>{children}</InteractionLayersProvider>)); }
-const toggleModelMenu = () => act(async () => host!.querySelector<HTMLButtonElement>('[data-testid="stats-model"]')!.click());
-const fastRow = () => document.querySelector<HTMLButtonElement>('[data-testid="model-menu-fast"]');
+const fastButton = () => document.querySelector<HTMLButtonElement>('[data-testid="stats-fast"]');
 afterEach(async () => { await act(async () => root?.unmount()); host?.remove(); root = undefined; host = undefined; globalThis.fetch = originalFetch; delete window.lh; snapshots = {}; });
 
 test("shared ChatGPT-only readiness admits without API keys; connection invalidation clears every reader and fences old success/error", async () => {
@@ -78,25 +77,23 @@ test("the picker offers Fast only for an advertised ChatGPT tier and saves the o
  };
  await mount(<><ModelControl /><AgentSection agent={undefined} models={models} graph={undefined} compaction={undefined}
   onModelsChange={() => {}} onSectionChange={() => true} onCompactionChange={() => true} /></>);
- await toggleModelMenu();
- assert.equal(document.querySelectorAll('[data-testid="model-menu-fast"]').length, 1);
- assert.match(fastRow()?.textContent ?? "", /Fast Mode.*Off/);
+ assert.equal(document.querySelectorAll('[data-testid="stats-fast"]').length, 1);
+ assert.match(fastButton()?.textContent ?? "", /^Fast Off$/);
  const readsBeforeToggle = catalogReads;
  const savedSections: string[] = [];
  const unsubscribe = onSettingsSaved(section => savedSections.push(section));
  try {
-  await act(async () => fastRow()!.click());
+  await act(async () => fastButton()!.click());
   assert.deepEqual(savedSections, []);
   assert.equal(catalogReads, readsBeforeToggle);
  } finally {
   unsubscribe();
  }
  assert.equal(tier.fastMode, true);
- await toggleModelMenu();
- assert.match(fastRow()?.textContent ?? "", /Fast Mode.*On/);
+ assert.match(fastButton()?.textContent ?? "", /^Fast On$/);
  supportsFast = false;
  await act(async () => notifySettingsSaved("keys"));
- assert.equal(fastRow(), null);
+ assert.equal(fastButton(), null);
 });
 
 test("a late Strong Fast response cannot replace a newer model read", async () => {
@@ -120,16 +117,14 @@ test("a late Strong Fast response cannot replace a newer model read", async () =
  };
  let selected: string | undefined;
  await mount(<ModelControl onModelChange={(model) => { selected = model; }} />);
- await toggleModelMenu();
- await act(async () => fastRow()!.click());
+ await act(async () => fastButton()!.click());
  await act(async () => notifySettingsSaved("models"));
  await act(async () => newerRead.resolve(secondSettings()));
  assert.equal(selected, "chatgpt:second-model");
  await act(async () => put.resolve(Response.json({ settings: { models: { strong: { model: first, fastMode: true } } } })));
  assert.equal(reads, 3);
  assert.equal(selected, "chatgpt:second-model");
- await toggleModelMenu();
- assert.equal(fastRow(), null);
+ assert.equal(fastButton(), null);
 });
 
 test("a Strong read during the Fast write requires confirmation after the write", async () => {
@@ -153,28 +148,26 @@ test("a Strong read during the Fast write requires confirmation after the write"
   return refresh.promise;
  };
  await mount(<ModelControl />);
- await toggleModelMenu();
- await act(async () => fastRow()!.click());
+ await act(async () => fastButton()!.click());
  await act(async () => notifySettingsSaved("models"));
  await act(async () => put.resolve(settings(true)));
- await toggleModelMenu();
- assert.equal(fastRow()?.disabled, true);
+ assert.equal(fastButton()?.disabled, true);
  assert.equal(refreshes.length, 1);
  await act(async () => refreshes[0]!.resolve(new Response(null, { status: 503 })));
  const alert = document.querySelector('[role="alert"]');
  assert.match(alert?.textContent ?? "", /Could not confirm Fast Mode/);
  supportsFast = false;
  await act(async () => notifySettingsSaved("keys"));
- assert.equal(Boolean(fastRow()), false);
+ assert.equal(Boolean(fastButton()), false);
  assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not confirm Fast Mode/);
  assert.equal(Boolean(alert?.querySelector("button")), false);
  supportsFast = true;
  await act(async () => notifySettingsSaved("models"));
  assert.equal(refreshes.length, 2);
- assert.equal(fastRow()?.disabled, true);
+ assert.equal(fastButton()?.disabled, true);
  await act(async () => refreshes[1]!.resolve(settings(true)));
- assert.equal(fastRow()?.disabled, false);
- assert.match(fastRow()?.textContent ?? "", /Fast Mode.*On/);
+ assert.equal(fastButton()?.disabled, false);
+ assert.match(fastButton()?.textContent ?? "", /^Fast On$/);
  assert.equal(Boolean(document.querySelector('[role="alert"]')), false);
 });
 
@@ -198,12 +191,10 @@ test("toggling Fast keeps a legacy chat on its inherited model", async () => {
  };
  let selected: string | undefined;
  await mount(<ModelControl chatId="legacy" onModelChange={(value) => { selected = value; }} />);
- await toggleModelMenu();
- assert.match(fastRow()?.textContent ?? "", /Fast Mode.*Off/);
- await act(async () => fastRow()!.click());
+ assert.match(fastButton()?.textContent ?? "", /^Fast Off$/);
+ await act(async () => fastButton()!.click());
  assert.deepEqual(settings, { fastMode: true });
- await toggleModelMenu();
- assert.match(fastRow()?.textContent ?? "", /Fast Mode.*On/);
+ assert.match(fastButton()?.textContent ?? "", /^Fast On$/);
  id = "second-model";
  await act(async () => notifySettingsSaved("models"));
  assert.equal(selected, "chatgpt:second-model");
@@ -228,11 +219,9 @@ test("the Fast toggle sends only its own field from a stale tab", async () => {
   throw new Error(`Unexpected request: ${input}`);
  };
  await mount(<ModelControl chatId="fixture" />);
- await toggleModelMenu();
- await act(async () => fastRow()!.click());
+ await act(async () => fastButton()!.click());
  assert.deepEqual(write, { fastMode: true });
- await toggleModelMenu();
- assert.match(fastRow()?.textContent ?? "", /Fast Mode.*On/);
+ assert.match(fastButton()?.textContent ?? "", /^Fast On$/);
  assert.match(host!.querySelector('[data-testid="stats-thinking"]')!.textContent ?? "", /off/i);
  await act(async () => window.dispatchEvent(new CustomEvent("lh:kbd-cycle-thinking")));
  assert.deepEqual(write, { model, thinkingLevel: "off" });
@@ -263,18 +252,15 @@ test("ordinary effort writes can overlap and only Fast writes hold the composer"
  await act(async () => { cycleEffort(); cycleEffort(); });
  assert.equal(requests.length, 2);
  assert.equal(effort.disabled, false);
- await toggleModelMenu();
- assert.equal(fastRow()?.disabled, true);
+ assert.equal(fastButton()?.disabled, true);
  assert.equal(modelSettingsRef.current.pendingSave, undefined);
  await act(async () => requests[0]!.resolve(new Response(null, { status: 503 })));
- assert.equal(fastRow()?.disabled, true);
+ assert.equal(fastButton()?.disabled, true);
  await act(async () => requests[1]!.resolve(new Response(null, { status: 503 })));
- assert.equal(fastRow()?.disabled, false);
- await toggleModelMenu();
+ assert.equal(fastButton()?.disabled, false);
  assert.equal(Boolean(host!.querySelector('[role="alert"]')), false, "a closed menu keeps ordinary effort errors hidden");
 
- await toggleModelMenu();
- await act(async () => { fastRow()!.click(); cycleEffort(); });
+ await act(async () => { fastButton()!.click(); cycleEffort(); });
  assert.equal(requests.length, 4);
  assert.equal(effort.disabled, false);
  assert.equal(host!.querySelector<HTMLButtonElement>('[data-testid="stats-model"]')?.disabled, false);
@@ -284,13 +270,10 @@ test("ordinary effort writes can overlap and only Fast writes hold the composer"
  assert.equal(await pendingFast, false);
  assert.equal(modelSettingsRef.current.pendingSave, undefined);
  assert.equal(host!.querySelector('[role="alert"]')?.textContent, "settings rejected (503)");
- await toggleModelMenu();
- assert.equal(fastRow()?.disabled, true);
- await toggleModelMenu();
+ assert.equal(fastButton()?.disabled, true);
  await act(async () => requests[3]!.resolve(new Response(null, { status: 400 })));
  assert.equal(host!.querySelector('[role="alert"]')?.textContent, "settings rejected (503)");
- await toggleModelMenu();
- assert.equal(fastRow()?.disabled, false);
+ assert.equal(fastButton()?.disabled, false);
 });
 
 test("plan plus unknown graph rows keep the existing unknown suffix without fabricating API dollars", async () => {
