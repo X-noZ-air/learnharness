@@ -74,6 +74,8 @@ function toPiModel(
 		api: "openai-completions",
 		provider: CUSTOM_PROVIDER.id,
 		baseUrl,
+		// Compatible endpoints can reject the optional OpenAI storage flag.
+		compat: { supportsStore: false },
 		// Pin wins; else detected from the endpoint's metadata (see
 		// detectReasoning). true makes pi-ai offer the standard levels and send
 		// reasoning_effort on the wire; no thinkingLevelMap → the default
