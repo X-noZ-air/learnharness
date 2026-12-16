@@ -65,6 +65,11 @@
       "release_id": 483263589,
       "sha": "cbc191211457e289de8877a64e91919779aa601c",
       "tag": "v0.9.0"
+    },
+    "v0.9.1": {
+      "release_id": 484131222,
+      "sha": "d283aa114ce106b5f3b3c4875fb599abb28e8340",
+      "tag": "v0.9.1"
     }
   },
   "upstream_repository_id": 1422597771
