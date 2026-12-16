@@ -40,6 +40,23 @@ beforeEach(() => {
 });
 after(() => { process.env = originalEnv; globalThis.fetch = originalFetch; fs.rmSync(scratch, { recursive: true, force: true }); });
 
+test("custom Chat Completions requests omit store", async () => {
+	globalThis.fetch = async (url, init) => {
+		capture(url, init);
+		if (Object.hasOwn(requests.at(-1)!.body, "store")) {
+			return Response.json({ error: { message: "Unsupported parameter(s): store" } }, { status: 400 });
+		}
+		return answer();
+	};
+
+	const result = await run(piEngineForSpec({ provider: "custom", id: "m" }));
+
+	assert.equal(requests.length, 1);
+	assert.equal(requests[0]!.url, "http://first/v1/chat/completions");
+	assert.equal(Object.hasOwn(requests[0]!.body, "store"), false, result.errorMessage);
+	assert.equal(result.stopReason, "stop");
+});
+
 test("native requests revalidate endpoint/model/key/limits with no fallback and retain in-flight setup", async () => {
 	const engine = piEngineForSpec({ provider: "custom", id: "m" });
 	let started!: () => void; const ready = new Promise<void>((r) => { started = r; });

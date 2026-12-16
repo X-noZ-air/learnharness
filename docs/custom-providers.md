@@ -16,6 +16,8 @@ Connect requests `GET <base>/models`; reported metadata wins over duplicate ente
 
 Discovery is not a continuous health or capability check. LearnHarness does not install a backend, download models, or perform custom-endpoint OAuth.
 
+LearnHarness omits the optional OpenAI `store` field from Chat Completions requests to custom endpoints. Compatible gateways such as KI.Connect NRW can reject the field even when set to `false`.
+
 ## Budgets and reasoning
 
 Edit each model's pins offline:
