@@ -48,7 +48,7 @@ const modelRequests = [];
 const stub = createServer(async (request, response) => {
 	if (request.method === "GET" && request.url === "/v1/models") {
 		response.writeHead(200, { "content-type": "application/json" });
-		response.end(JSON.stringify({ object: "list", data: [{ id: modelId, object: "model" }] }));
+		response.end(JSON.stringify({ object: "list", data: [{ id: modelId, object: "model", input_modalities: ["text", "image"] }] }));
 		return;
 	}
 	if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
@@ -579,6 +579,7 @@ async function checkHomeImageRetry(origin) {
 		assert.equal(submissions.length, 0, "a refused start does not send the opening attachment");
 		await tapSendWithKeyboardOpen(page);
 		await page.waitForFunction(() => /^\/chat\/chat_/.test(location.pathname));
+		await page.setViewport(phoneViewport);
 		await readText(page, lesson);
 		assert.equal(starts, 2);
 		assert.equal(submissions.length, 1);
