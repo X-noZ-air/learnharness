@@ -1954,8 +1954,12 @@ async function verifySessionExtensions({ page, evidence, admissionCall: call, op
 	const modelContent = JSON.stringify(state.requests.at(-1).messages);
 	assert.ok(modelContent.includes("reading") && modelContent.includes("thinking"), "Provider projection labels separate thinking channels");
 	await release(SESSION.chatId);
-	const thinkingDisclosure = '[data-testid="your-thinking"] button[aria-expanded="false"]';
-	await page.locator(thinkingDisclosure).click();
+	const thinkingDisclosure = '[data-testid="plugin-question-answered"] [data-testid="your-thinking-trigger"]';
+	await page.waitForSelector(thinkingDisclosure, { visible: true });
+	if (await page.$eval(thinkingDisclosure, button => button.getAttribute("aria-expanded") === "false")) {
+		await page.locator(thinkingDisclosure).click();
+	}
+	await page.waitForSelector(`${thinkingDisclosure}[aria-expanded="true"]`);
 	await page.waitForFunction(() => [...document.querySelectorAll('main img[alt="Submitted image"]')].length === 4);
 	const channelPlacement = await page.$$eval('main img[alt="Submitted image"]', images => images.map(image => ({ src: image.src,
 		thinkingBlock: image.closest('[data-testid="reading-thinking-block"], [data-testid="your-thinking"]')?.getAttribute("data-testid") ?? null })));

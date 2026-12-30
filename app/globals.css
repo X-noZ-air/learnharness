@@ -343,6 +343,17 @@ body {
 	.lh-composer-leading > div { width: fit-content; max-width: 100%; flex-wrap: wrap; }
 }
 
+@media (width < 640px) and (height <= 27rem) {
+	/* A second toolbar row crowds the retry notice out of the keyboard viewport. */
+	.lh-home-dock .lh-composer-toolbar { flex-wrap: nowrap; }
+	.lh-home-dock .lh-composer-leading { flex-basis: auto; }
+	.lh-home-dock .lh-composer-leading > div { flex-wrap: nowrap; }
+	.lh-home-dock[data-start-error] .lh-composer-toolbar { padding-top: 0; }
+
+	/* Keep the stacked model controls from taking the height of the send row. */
+	.lh-chat-composer-block .lh-composer-model { flex-direction: row; min-width: 0; }
+}
+
 @container lh-composer-layout style(--lh-composer-layout: stacked) {
 	.lh-composer-toolbar {
 		gap: var(--lh-composer-tight-gap);

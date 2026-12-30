@@ -242,8 +242,8 @@ export function Home({
 			    OVER the graph (no gradient: the graph runs clean under it to the
 			    bottom edge). Matches chat.tsx's DOCK geometry (max-w-[46rem]
 			    px-4) so nothing shifts when a session starts (owner). */}
-			<div ref={dockRef} className={`pointer-events-none absolute inset-x-0 bottom-0 pb-5 narrow:short:flex narrow:short:max-h-[calc(100%-3.75rem)] ${startError ? "narrow:short:pb-0" : ""}`}>
-				<div className={`pointer-events-auto mx-auto w-full max-w-[46rem] px-4 narrow:short:flex narrow:short:min-h-0 narrow:short:flex-col narrow:short:[&>:last-child]:shrink-0 ${startError ? "narrow:short:[&>:last-child]:pt-0" : ""}`}>
+			<div ref={dockRef} data-start-error={startError ? "" : undefined} className={`lh-home-dock pointer-events-none absolute inset-x-0 bottom-0 pb-5 narrow:short:flex narrow:short:max-h-[calc(100%-3.75rem)] ${startError ? "narrow:short:pb-0" : ""}`}>
+				<div className="pointer-events-auto mx-auto w-full max-w-[46rem] px-4 narrow:short:flex narrow:short:min-h-0 narrow:short:flex-col narrow:short:[&>:last-child]:shrink-0">
 					{/* In a short viewport, show the retry alert first and let the picker scroll into view. */}
 					<div className={`contents narrow:short:flex narrow:short:overflow-y-auto ${startError ? "narrow:short:flex-col-reverse" : "narrow:short:flex-col"}`}>
 						{/* The pick bar (owner vision, 2026-10-04): the chain
@@ -280,7 +280,7 @@ export function Home({
 							{startError && <p role="alert" className="mb-2 text-sm text-destructive narrow:short:mb-0 narrow:short:leading-4">{startError}</p>}
 						</div>
 					</div>
-					<div data-attachment-composer="" className="rounded-2xl border bg-card shadow-lg narrow:short:grid narrow:short:min-h-[3.625rem] narrow:short:grid-rows-[minmax(0,1fr)]">
+					<div data-attachment-composer="" className={`rounded-2xl border bg-card shadow-lg narrow:short:grid narrow:short:min-h-[3.625rem] narrow:short:grid-rows-[minmax(0,1fr)] ${startError ? "narrow:short:h-[3.625rem] narrow:short:shrink-0" : ""}`}>
 						<Composer
 							inputRef={topicInputRef}
 							value={topic}

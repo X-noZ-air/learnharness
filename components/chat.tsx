@@ -3229,7 +3229,7 @@ export function DockOverlay({
 	return (
 		<div className={cn("pointer-events-none absolute bottom-0 lh-chat-dock-overlay", mode === "chat" && "narrow:short:flex narrow:short:max-h-full narrow:short:flex-col")} style={{ "--lh-dock-scrollbar-inset": `${sbInset}px` } as CSSProperties}>
 			<div className={cn("h-24 bg-gradient-to-t from-background via-background/85 to-transparent narrow:short:via-10% narrow:short:to-30%", mode === "chat" && "narrow:short:absolute narrow:short:inset-x-0 narrow:short:bottom-full")} />
-			<div ref={blockRef} className={cn("relative bg-background pb-5", mode === "chat" && "narrow:short:flex narrow:short:min-h-0")}>
+			<div ref={blockRef} className={cn("relative bg-background pb-5", mode === "chat" && "lh-chat-composer-block narrow:short:flex narrow:short:min-h-0 narrow:short:pb-0")}>
 				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={cn(DOCK, mode === "chat" && "narrow:short:flex narrow:short:flex-col")} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
 					<div ref={viewportRef} data-dock-viewport="" className={cn("pointer-events-auto", mode === "chat" && "narrow:short:flex narrow:short:min-h-0 narrow:short:flex-col")}>
 					<div ref={bodyRef} className={mode === "chat" ? "narrow:short:flex narrow:short:min-h-0 narrow:short:flex-col" : undefined}>

@@ -555,7 +555,7 @@ async function installPreparationFixture() {
 			});
 		}
 	`);
-	await fs.writeFile(path.join(profile, "data", "plugins-state.json"), JSON.stringify({ version: 1, enabled: { [id]: true } }));
+	await fs.writeFile(path.join(profile, "data", "plugins-state.json"), JSON.stringify({ version: 1, communityEnabled: true, enabled: { [id]: true } }));
 }
 
 async function checkChatPreparationRetry(page) {
@@ -564,6 +564,10 @@ async function checkChatPreparationRetry(page) {
 	await action(page, input, true);
 	await page.keyboard.sendCharacter([preparationDraft, ...Array(20).fill("Draft line")].join("\n"));
 	await page.waitForSelector(send + ":enabled");
+	await checkVerticalHitTargets(page, send);
+	await checkVerticalHitTargets(page, modelButton);
+	await checkVerticalHitTargets(page, '[data-testid="stats-thinking"]');
+	await checkVerticalHitTargets(page, startDictation);
 	const count = modelRequests.length;
 	await action(page, send, true);
 	const alert = 'main [data-attachment-composer] [role="alert"]';
