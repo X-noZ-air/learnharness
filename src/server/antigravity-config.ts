@@ -2,6 +2,7 @@ import { getAntigravityBinary } from "../agent/antigravity/binary.ts";
 import { AntigravityCatalogRetirementError, antigravityModels, probeAntigravityModels, setAntigravityModels, setAntigravityRuntimeAdmission } from "../agent/antigravity/catalog.ts";
 import { inspectAntigravityInstallation } from "../agent/antigravity/installation.ts";
 import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus } from "../core/contracts/antigravity.ts";
+import { canStartWork, refuseDrainWhile, tracked } from "../core/maintenance.ts";
 import { settingsStore } from "../store/settings.ts";
 import { initAuthEnv } from "./keys.ts";
 
@@ -58,6 +59,11 @@ const DISCOVERY_ERROR = "Could not discover Antigravity models. Check that the i
  * model list and a sanitized installation/discovery status. */
 export async function refreshAntigravityCatalog({ force = false }: { force?: boolean } = {}): Promise<AntigravityStatus> {
 	const base = { minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, version: null };
+	if (!canStartWork()) {
+		const cache = stateGlobal[STATE_KEY];
+		return antigravityEnabled() && cache?.binary === getAntigravityBinary() && cache.status?.minimumVersion === base.minimumVersion
+			? cache.status : { ...base, state: "version-unchecked" };
+	}
 	if (!antigravityEnabled()) {
 		clearCache();
 		return { ...base, state: "version-unchecked" };
@@ -78,7 +84,7 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 	const target = cache;
 	const controller = new AbortController();
 	target.controller = controller;
-	target.inflight = (async (): Promise<AntigravityStatus> => {
+	target.inflight = tracked("write-request", async (): Promise<AntigravityStatus> => {
 		initAuthEnv();
 		let status = await inspectAntigravityInstallation(() => binary);
 		let models: Awaited<ReturnType<typeof probeAntigravityModels>> = [];
@@ -88,7 +94,10 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 				if (!models.length) throw new Error("No models");
 				status = { ...status, modelCount: models.length };
 			} catch (error) {
-				status = { ...status, catalogError: error instanceof AntigravityCatalogRetirementError ? error.message : DISCOVERY_ERROR };
+				if (error instanceof AntigravityCatalogRetirementError) {
+					refuseDrainWhile("antigravity-catalog-retirement", () => true);
+					status = { ...status, catalogError: error.message };
+				} else status = { ...status, catalogError: DISCOVERY_ERROR };
 			}
 		}
 		// A disabled or changed installation must not publish a late result.
@@ -101,7 +110,7 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 			}
 		}
 		return status;
-	})().finally(() => {
+	}).finally(() => {
 		delete target.inflight;
 		delete target.controller;
 	});

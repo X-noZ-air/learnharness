@@ -11,6 +11,8 @@ import { acpModelOption, selectAntigravityModel, type AcpSelectionClient } from 
 import { surveyAntigravityModels, antigravityModels, probeAntigravityModels, AntigravityCatalogRetirementError } from "../src/agent/antigravity/catalog.ts";
 import { assertAntigravityRuntime, inspectAntigravityInstallation } from "../src/agent/antigravity/installation.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
+import { control, maintenanceStatus } from "../src/core/maintenance.ts";
+import { newDrainAttempt } from "./helpers/maintenance-attempt.ts";
 
 const offered = [
 	{ name: "Gemini", options: [{ value: "gemini-4-neon", name: "Gemini Neon" }, { value: "account-only-next", name: "Account Next" }] },
@@ -266,13 +268,31 @@ worker.stdout.once('data', () => rl.createInterface({input:process.stdin}).on('l
 		assert.equal(cold.antigravityDiscoveryNeeded, true, "opted-in cold discovery hydrates independently");
 		assert.equal(picker().length, 0);
 		await assert.rejects(readFile(log), "shared picker GET must not launch AGY");
-		const [first, second] = await Promise.all([
-			antigravityInstallationResponse(new Request("http://localhost:3000/api/antigravity?refresh=cached", { headers: { "x-learnharness-antigravity": "1" } })).then(response => response.json()),
-			refreshConnectionCatalog("antigravity").then(() => refreshAntigravityCatalog()),
-		]);
+		process.env.LH_MAINTENANCE_SOCKET = join(dir, "maintenance.sock");
+		const requestStatus = (force = true) => antigravityInstallationResponse(new Request(`http://localhost:3000/api/antigravity${force ? "" : "?refresh=cached"}`, {
+			headers: { "x-learnharness-antigravity": "1" },
+		})).then(response => response.json());
+		const coldHold = control("drain", undefined, undefined, newDrainAttempt());
+		try {
+			assert.equal((await requestStatus()).state, "version-unchecked", "a ready drain allows only cached status");
+			await assert.rejects(readFile(log), "a ready drain never launches the CLI");
+		} finally { control("resume", coldHold.generation); }
+		const pending = Promise.all([requestStatus(false), refreshConnectionCatalog("antigravity").then(() => refreshAntigravityCatalog())]);
+		const activeHold = control("drain", undefined, undefined, newDrainAttempt());
+		let first, second;
+		try {
+			assert.deepEqual(activeHold.counts, { "write-request": 1 }, "the shared discovery owns one lease");
+			assert.equal(activeHold.drained, false);
+			[first, second] = await pending;
+			assert.equal(await readFile(workerStopped, "utf8"), "stopped\n", "no readiness before worker retirement");
+			assert.equal(maintenanceStatus().drained, true);
+			assert.deepEqual(await requestStatus(), first, "a forced refresh still reads only the cached status while drained");
+		} finally {
+			await pending.catch(() => {});
+			control("resume", activeHold.generation);
+		}
 		assert.deepEqual(first, second);
 		assert.equal(first.modelCount, 3);
-		assert.equal(await readFile(workerStopped, "utf8"), "stopped\n", "catalog group includes its worker and waits for retirement");
 		assert.equal(first.minimumVersion, "1.5.28");
 		assert.equal(first.catalogError, undefined);
 		assert.equal(antigravityAvailable(), true);

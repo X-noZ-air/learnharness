@@ -1,7 +1,6 @@
-import { batchTranscriptionPost } from "@/src/server";
+import { batchTranscriptionPost, mutation } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request, ctx: { params: Promise<{ engine: string }> }) {
-	return batchTranscriptionPost(request, (await ctx.params).engine);
-}
+export const POST = mutation(async (request: Request, ctx: { params: Promise<{ engine: string }> }) =>
+	batchTranscriptionPost(request, (await ctx.params).engine), "upload");

@@ -29,13 +29,14 @@ import { nativeSubscriptionId, nativeSubscriptionConnected, nativeSubscriptionMo
 
 export async function refreshConnectionCatalog(provider?: string, { notifyCatalogReaders = true } = {}): Promise<void> {
 	if (!canStartWork()) return;
+	if (provider === ANTIGRAVITY_PROVIDER) {
+		await refreshAntigravityCatalog();
+		return;
+	}
 	await tracked("write-request", () => Promise.all([
 		// The subscription bridge still trusts only the bundled OpenAI catalog.
 		!provider || provider === "chatgpt" ? refreshChatGPTModels(getBuiltinModels("openai").filter((m): m is Model<"openai-responses"> => m.api === "openai-responses"), notifyCatalogReaders) : Promise.resolve(),
 		!provider || nativeSubscriptionId(provider) ? refreshSubscriptionModels() : Promise.resolve(),
-		// AGY discovery can cold-start slowly. Only an explicit native admission
-		// or its dedicated status route waits for it, never the shared picker.
-		provider === ANTIGRAVITY_PROVIDER ? refreshAntigravityCatalog() : Promise.resolve(),
 	]));
 }
 function connectionModel(provider: string, id: string): Model<Api> | undefined {

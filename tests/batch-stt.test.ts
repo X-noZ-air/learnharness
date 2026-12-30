@@ -5,6 +5,8 @@ import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { DICTATION_MAX_PCM_BYTES } from "../src/core/dictation.ts";
 import type { DictationSettings } from "../src/core/settings.ts";
+import { control, maintenanceStatus } from "../src/core/maintenance.ts";
+import { newDrainAttempt } from "./helpers/maintenance-attempt.ts";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-batch-stt-"));
 const authFile = path.join(tmp, "auth.json");
@@ -18,6 +20,7 @@ const { writeSettings } = await import("../src/store/settings.ts");
 const { authStore, writeCustomSttAuth } = await import("../src/store/auth.ts");
 const { PUT: putSettings } = await import("../app/api/settings/[section]/route.ts");
 const { GET: getSettings } = await import("../app/api/settings/route.ts");
+const { POST: transcribe } = await import("../app/api/stt/transcribe/[engine]/route.ts");
 const { SETTINGS_FILE } = await import("../config.ts");
 
 const defaults: Required<DictationSettings> = {
@@ -48,6 +51,41 @@ function mutation(method: string, body: object) {
 	}));
 }
 const getKey = () => customSttKeyGet(new Request("http://localhost/api/stt/custom-key"));
+
+test("maintenance counts an admitted batch transcription and refuses new PCM before reading it", async t => {
+	const previous = process.env.LH_MAINTENANCE_SOCKET;
+	process.env.LH_MAINTENANCE_SOCKET = "/unused/batch-stt.sock";
+	const entered = Promise.withResolvers<void>();
+	const result = Promise.withResolvers<Response>();
+	let calls = 0;
+	t.mock.method(globalThis, "fetch", async () => {
+		assert.equal(++calls, 1, "only the admitted recording reaches transcription");
+		entered.resolve();
+		return result.promise;
+	});
+	const context = { params: Promise.resolve({ engine: "openai" }) };
+	const accepted = transcribe(recording(), context);
+	await Promise.race([entered.promise, accepted.then(response => assert.fail(`Transcription did not start: ${response.status}`))]);
+	const held = control("drain", undefined, undefined, newDrainAttempt());
+	try {
+		assert.deepEqual(held.counts, { upload: 1 });
+		assert.equal(held.drained, false);
+		const request = recording();
+		const refused = await transcribe(request, context);
+		assert.equal(refused.status, 503);
+		assert.equal((await refused.json()).code, "maintenance");
+		assert.equal(request.bodyUsed, false);
+		result.resolve(Response.json({ text: "Compare two graphs." }));
+		assert.deepEqual(await (await accepted).json(), { text: "Compare two graphs." });
+		assert.equal(maintenanceStatus().drained, true);
+	} finally {
+		result.resolve(Response.json({ text: "Compare two graphs." }));
+		await Promise.allSettled([accepted]);
+		control("resume", held.generation);
+		if (previous === undefined) delete process.env.LH_MAINTENANCE_SOCKET;
+		else process.env.LH_MAINTENANCE_SOCKET = previous;
+	}
+});
 
 test("settings reports the live engine choice, without exposing credentials or persisting defaults", async () => {
 	writeSettings({ version: 1, dictation: { language: "pl" } });

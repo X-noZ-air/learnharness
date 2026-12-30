@@ -1,6 +1,6 @@
 import { antigravityInstallationResponse } from "@/src/server";
 
-/** Installation/version only; never reads auth status or makes a model request. */
+/** Check the CLI and advertised models without making an inference request. */
 export async function GET(request: Request) {
 	return antigravityInstallationResponse(request);
 }

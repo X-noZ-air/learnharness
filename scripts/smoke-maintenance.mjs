@@ -162,6 +162,9 @@ try {
 	await fs.writeFile(path.join(dist, "manifest.json"), JSON.stringify({ apiVersion: 1, id: "drain-fixture", name: "Synthetic maintenance fixture", version: "1.0.0", minAppVersion: "0.7.0", main: "main.js", backend: "backend.cjs" }));
 	await fs.writeFile(path.join(dist, "main.js"), "export function activate() {}");
 	await fs.copyFile(new URL("../tests/helpers/maintenance-plugin.cjs", import.meta.url), path.join(dist, "backend.cjs"));
+	const community = await fetch(f.origin + "/api/plugins", { method: "PUT", headers: { origin: f.origin, "content-type": "application/json" }, body: '{"enabled":true}' });
+	assert.equal(community.status, 200, community.ok ? "" : await community.text());
+	assert.equal((await community.json()).communityEnabled, true);
 	await f.api("plugins", { action: "refresh" });
 	const enable = await fetch(f.origin + "/api/plugins/drain-fixture", { method: "PUT", headers: { "content-type": "application/json" }, body: '{"enabled":true}' });
 	assert.equal(enable.status, 200, enable.ok ? "" : await enable.text());

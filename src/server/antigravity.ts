@@ -1,7 +1,7 @@
 import { antigravityEnabled, refreshAntigravityCatalog } from "./antigravity-config.ts";
 import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
 
-/** Explicit Settings check: bypass cached installation and model metadata. */
+/** An explicit refresh bypasses the cache only when discovery can start. */
 export async function antigravityInstallationStatus(force = true) {
 	return refreshAntigravityCatalog({ force });
 }
