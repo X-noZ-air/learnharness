@@ -350,6 +350,18 @@ body {
 	.lh-home-dock .lh-composer-leading > div { flex-wrap: nowrap; }
 	.lh-home-dock[data-start-error] .lh-composer-toolbar { padding-top: 0; }
 
+	/* Side-by-side leaves room for both the retry alert and the 44px Send target. */
+	.lh-home-dock form:has(> .lh-composer-attachment-draft) { flex-direction: row; }
+	.lh-home-dock .lh-composer-attachment-draft {
+		display: block;
+		flex: 0 0 min(5.5rem, 27%);
+		max-height: 2.75rem;
+		overflow: auto;
+	}
+	.lh-home-dock .lh-composer-attachment-draft > ul { padding: 0; }
+	.lh-home-dock .lh-composer-attachment-draft li { height: 2.25rem; }
+	.lh-home-dock .lh-composer-send-row { flex: 1; min-width: 0; }
+
 	/* Keep the stacked model controls from taking the height of the send row. */
 	.lh-chat-composer-block .lh-composer-model { flex-direction: row; min-width: 0; }
 }

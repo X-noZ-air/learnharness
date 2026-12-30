@@ -189,8 +189,12 @@ export function Composer({
 				act();
 			}}
 		>
-			{images && <LearnerImageStrip clipboard={images} />}
-			<div className="flex items-end gap-1.5 narrow:short:min-h-11">
+			{images && (images.images.length > 0 || images.notice) && (
+				<div className="lh-composer-attachment-draft contents">
+					<LearnerImageStrip clipboard={images} />
+				</div>
+			)}
+			<div className="lh-composer-send-row flex items-end gap-1.5 narrow:short:min-h-11">
 			<PathInput
 				ref={editorRef}
 				value={value}

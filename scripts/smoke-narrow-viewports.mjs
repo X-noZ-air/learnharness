@@ -534,6 +534,61 @@ async function checkHomePracticeRetry(origin) {
 	}
 }
 
+async function checkHomeImageRetry(origin) {
+	const { context, page } = await newClient(origin, phoneViewport);
+	try {
+		let starts = 0;
+		const submissions = [];
+		page.on("request", request => {
+			const pathname = new URL(request.url()).pathname;
+			if (request.method() === "POST") {
+				if (pathname === "/api/chats" && ++starts === 1) return request.respond({ status: 503 });
+				if (pathname === "/api/chat") submissions.push(JSON.parse(request.postData()).input);
+			}
+			return request.continue();
+		});
+		await page.setRequestInterception(true);
+		const draft = await typeDraftWithKeyboardOpen(page, opening("short viewport with a diagram"));
+		const diagram = await page.$eval(input, async editor => {
+			const canvas = document.createElement("canvas");
+			canvas.width = canvas.height = 64;
+			const brush = canvas.getContext("2d");
+			brush.fillRect(8, 8, 48, 48);
+			brush.clearRect(12, 12, 40, 40);
+			const draftDiagram = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+			brush.beginPath(); brush.moveTo(8, 8); brush.lineTo(56, 56); brush.stroke();
+			const finalDiagram = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+			const clipboardData = new DataTransfer();
+			clipboardData.items.add(new File([draftDiagram], "square.png", { type: "image/png" }));
+			clipboardData.items.add(new File([finalDiagram], "diagonal.png", { type: "image/png" }));
+			editor.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+			return canvas.toDataURL("image/png").split(",")[1];
+		});
+		const pending = '[data-testid="pending-images"]';
+		const discard = `${pending} [aria-label="Remove square.png"]`;
+		const retained = `${pending} img[alt="diagonal.png"]`;
+		await page.waitForSelector(retained);
+		await tapSendWithKeyboardOpen(page);
+		await page.waitForSelector('main [role="alert"]');
+		await checkVerticalHitTargets(page, discard);
+		await checkDraftRetryLayout(page);
+		await checkHomeDictation(page, keyboardViewport);
+		await action(page, discard, true);
+		await page.waitForSelector(discard, { hidden: true });
+		await checkVerticalHitTargets(page, retained);
+		assert.equal(submissions.length, 0, "a refused start does not send the opening attachment");
+		await tapSendWithKeyboardOpen(page);
+		await page.waitForFunction(() => /^\/chat\/chat_/.test(location.pathname));
+		await readText(page, lesson);
+		assert.equal(starts, 2);
+		assert.equal(submissions.length, 1);
+		assert.equal(submissions[0].text, draft);
+		assert.deepEqual(submissions[0].images, [{ type: "image", mimeType: "image/png", data: diagram }]);
+	} finally {
+		await context.close();
+	}
+}
+
 async function installPreparationFixture() {
 	const id = "viewport-preparation-smoke";
 	const directory = path.join(profile, "data", "plugins", id, "dist");
@@ -833,6 +888,8 @@ try {
 	await checkHomeAndChatWithKeyboardOpen(origin);
 	await checkHomePracticeRetry(origin);
 	console.log("Short home retry, practice picker, and chat preparation retry passed");
+	await checkHomeImageRetry(origin);
+	console.log("Short home retry kept the removable image and sent the original remaining attachment");
 	for (const viewport of viewports) {
 		await checkLesson(origin, viewport);
 		console.log(`${nameOf(viewport)}: start, new session, lesson, answer, sidebar, reload, and second client passed`);
