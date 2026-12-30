@@ -363,6 +363,7 @@ body {
 		flex: 0 1 auto;
 		flex-direction: column;
 		align-items: stretch;
+		max-width: none; /* Let the dock allocate space before the viewport cap can truncate the model label. */
 		/* The mic gets at least 28px. The model may surrender space, but
 		   no narrower than the full thinking label and its pill chrome. */
 		--lh-pill-padding: calc(0.125rem + var(--lh-composer-room) * 0.1);
