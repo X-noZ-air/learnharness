@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import childProcess, { type ChildProcessWithoutNullStreams, type SpawnOptions } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { tmpdir } from "node:os";
@@ -8,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { getSupportedThinkingLevels, normalizeContext } from "@earendil-works/pi-ai";
 import { acpModelOption, selectAntigravityModel, type AcpSelectionClient } from "../src/agent/antigravity/model-selection.ts";
-import { surveyAntigravityModels, antigravityModels, probeAntigravityModels, AntigravityCatalogRetirementError } from "../src/agent/antigravity/catalog.ts";
+import { surveyAntigravityModels, antigravityModels } from "../src/agent/antigravity/catalog.ts";
 import { assertAntigravityRuntime, inspectAntigravityInstallation } from "../src/agent/antigravity/installation.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
 import { control, maintenanceStatus } from "../src/core/maintenance.ts";
@@ -175,7 +176,7 @@ test("installation output accepts the official bare version line, not substring 
 	}
 });
 
-test("metadata discovery refuses offers and preserves scratch cwd on unconfirmed retirement", { timeout: 8_000 }, async () => {
+function unconfirmedRetirementChild() {
 	const child = Object.assign(new EventEmitter(), {
 		stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
 		// This inert test double has no process and never emits a close event.
@@ -190,22 +191,12 @@ test("metadata discovery refuses offers and preserves scratch cwd on unconfirmed
 				: assert.fail(`Unexpected metadata RPC ${method}`);
 		queueMicrotask(() => child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n"));
 	});
-	let cwd: string | undefined;
-	try {
-		await assert.rejects(probeAntigravityModels("fixture", (_binary, _args, options) => {
-			cwd = options.cwd;
-			return child as unknown as ChildProcessWithoutNullStreams;
-		}), AntigravityCatalogRetirementError);
-		assert(cwd && (await stat(cwd)).isDirectory(), "possible writer's scratch directory must remain");
-	} finally {
-		child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy();
-		if (cwd) await rm(cwd, { recursive: true, force: true });
-	}
-});
+	return child;
+}
 
 // A synthetic CLI, never the installed command. Its log proves exactly
 // which protocol operations the discovery path initiated end to end.
-test("opt-in catalog hydrates the provider once, refreshes explicitly, and removes failed/outdated offers", { skip: process.platform === "win32", timeout: 15_000 }, async () => {
+test("opt-in catalog hydrates the provider once, refreshes explicitly, and removes failed/outdated offers", { skip: process.platform === "win32", timeout: 15_000 }, async t => {
 	const dir = await mkdtemp(join(tmpdir(), "lh-agy-catalog-test-"));
 	const old = { ...process.env };
 	const log = join(dir, "rpc.log");
@@ -358,6 +349,35 @@ worker.stdout.once('data', () => rl.createInterface({input:process.stdin}).on('l
 		await refreshConnectionCatalog("antigravity");
 		assert.equal(antigravityModels().length, 0);
 		assert.equal((await readFile(log, "utf8")).match(/--version/g)?.length, 7);
+		await t.test("unconfirmed catalog retirement refuses maintenance readiness", async t => {
+			settingsStore.writeSettings({ version: 1, antigravity: { enabled: true } });
+			const child = unconfirmedRetirementChild();
+			let cwd: string | undefined;
+			const spawn = t.mock.method(childProcess, "spawn", (command: string, args: string[], options: SpawnOptions) => {
+				assert.equal(command, binary);
+				assert.equal(args[0], "acp");
+				cwd = String(options.cwd);
+				return child as unknown as ChildProcessWithoutNullStreams;
+			});
+			syncBuiltinESMExports();
+			try {
+				const result = await requestStatus();
+				assert.match(result.catalogError, /Could not confirm.*stopped/);
+				assert.equal(picker().length, 0);
+				assert(cwd && (await stat(cwd)).isDirectory(), "possible writer's scratch directory must remain");
+				const hold = control("drain", undefined, undefined, newDrainAttempt());
+				try {
+					assert.deepEqual(hold.counts, {});
+					assert.equal(hold.drained, false);
+					assert.deepEqual(hold.reasons, ["antigravity-catalog-retirement"]);
+				} finally { control("resume", hold.generation); }
+			} finally {
+				spawn.mock.restore();
+				syncBuiltinESMExports();
+				child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy();
+				if (cwd) await rm(cwd, { recursive: true, force: true });
+			}
+		});
 	} finally {
 		for (const key of Object.keys(process.env)) if (!(key in old)) delete process.env[key];
 		Object.assign(process.env, old);

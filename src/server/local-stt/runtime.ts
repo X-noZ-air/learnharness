@@ -2,6 +2,7 @@
 import { fork, type ChildProcess, type ForkOptions } from "node:child_process";
 import path from "node:path";
 import { LOCAL_STT_MAX_BYTES } from "../../core/local-stt.ts";
+import { beginWork, type Lease } from "../../core/maintenance.ts";
 
 export const LOCAL_STT_IDLE_MS = 5 * 60_000;
 const REQUEST_TIMEOUT_MS = 5 * 60_000;
@@ -22,7 +23,7 @@ interface Worker {
 	proc: ChildProcess;
 	closed: Promise<void>;
 	stopping: boolean;
-	pending?: { id: number; resolve: (text: string) => void; reject: (error: Error) => void };
+	pending?: { id: number; lease: Lease; resolve: (text: string) => void; reject: (error: Error) => void };
 }
 
 export interface LocalTranscriberOptions {
@@ -64,9 +65,7 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 		if (current.stopping) return;
 		current.stopping = true;
 		current.pending?.reject(error);
-		current.pending = undefined;
-		// A synchronous native decode may not handle SIGTERM or IPC promptly.
-		// Do not clear the worker until its close event confirms termination.
+		// Reject promptly, but retain the work lease until close confirms termination.
 		current.proc.kill("SIGKILL");
 	}
 
@@ -81,6 +80,7 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 			const waiter = current.pending;
 			if (current.stopping || !waiter || message?.id !== waiter.id) return;
 			current.pending = undefined;
+			waiter.lease.end();
 			if (typeof message.error === "string") waiter.reject(new Error(message.error.slice(0, 300)));
 			else if (typeof message.text === "string") waiter.resolve(message.text);
 			else waiter.reject(new Error("Invalid on-device transcription response"));
@@ -89,12 +89,12 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 		proc.on("exit", () => {
 			current.stopping = true;
 			current.pending?.reject(new Error(LOCAL_STT_CRASHED));
-			current.pending = undefined;
 		});
 		// close also fires after failed spawn, when there is no exit event.
 		proc.once("close", () => {
 			current.stopping = true;
 			current.pending?.reject(new Error(LOCAL_STT_CRASHED));
+			current.pending?.lease.end();
 			current.pending = undefined;
 			if (worker === current) worker = null;
 			close();
@@ -107,13 +107,16 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 		if (worker?.stopping) await waitForClose(worker, signal);
 		signal.throwIfAborted();
 		if (stopping) throw new Error("On-device dictation is stopping");
-		const current = worker ?? start();
+		const lease = beginWork("upload");
+		let current: Worker;
+		try { current = worker ?? start(); }
+		catch (error) { lease.end(); throw error; }
 		const id = nextId++;
 		const abort = () => terminate(current, new Error("On-device transcription cancelled or timed out"));
 		signal.addEventListener("abort", abort, { once: true });
 		try {
 			return await new Promise<string>((resolve, reject) => {
-				current.pending = { id, resolve, reject };
+				current.pending = { id, lease, resolve, reject };
 				try {
 					current.proc.send({ id, type: "transcribe", dir, pcm }, (error) => {
 						if (error && current.pending?.id === id) terminate(current, new Error(LOCAL_STT_CRASHED));

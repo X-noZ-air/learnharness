@@ -55,6 +55,8 @@ New external work receives HTTP 503 with code `maintenance` and a user-facing er
 
 `delivery` counts only a result that is being delivered. A finished background result that cannot continue until the learner acts holds no count: it waits behind an open question, a dismissed question, a failed automatic start or missing background consent. Its marker is already saved with the job in the profile. It stays there through a stop and is delivered after the restart, once the learner continues the session.
 
+An on-device dictation request can report cancellation before its native process stops. The worker's upload count remains until its close is confirmed.
+
 A new Antigravity installation and catalog check can only read cached status during a hold. If the server cannot confirm that a metadata process stopped, it reports `antigravity-catalog-retirement` and does not report readiness.
 
 A probe-to-teacher handoff lives in memory until delivery. If its delivery pump is parked, the server reports `parked-probe-handoff` and postpones the switch.

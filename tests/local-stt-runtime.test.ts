@@ -6,6 +6,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { createLocalTranscriber, transcriberEnv } from "../src/server/local-stt/runtime.ts";
 import { LOCAL_STT_MAX_BYTES } from "../src/core/local-stt.ts";
+import { control, maintenanceStatus } from "../src/core/maintenance.ts";
+import { newDrainAttempt } from "./helpers/maintenance-attempt.ts";
 
 class FakeWorker extends EventEmitter {
 	killed = false;
@@ -103,6 +105,31 @@ test("cancel kills only its child; next clip waits for exit, with bounded admiss
 	const stop = transcriber.stop();
 	child(1).close();
 	await stop;
+});
+
+test("the maintenance drain holds cancelled native transcription until worker close", async t => {
+	const socket = process.env.LH_MAINTENANCE_SOCKET;
+	process.env.LH_MAINTENANCE_SOCKET = "unused-local-stt-test.sock";
+	t.after(() => {
+		if (socket === undefined) delete process.env.LH_MAINTENANCE_SOCKET;
+		else process.env.LH_MAINTENANCE_SOCKET = socket;
+	});
+	const { transcriber, child, clip } = fixture();
+	const abort = new AbortController();
+	const first = transcriber.transcribe("parakeet-v3", clip, abort.signal);
+	const worker = child(0);
+	const hold = control("drain", undefined, undefined, newDrainAttempt());
+	try {
+		abort.abort();
+		await assert.rejects(first, /cancelled/);
+		worker.emit("exit", null, "SIGKILL");
+		assert.equal(maintenanceStatus().drained, false);
+		worker.emit("close", null, "SIGKILL");
+		assert.equal(maintenanceStatus().drained, true);
+	} finally {
+		worker.close();
+		control("resume", hold.generation);
+	}
 });
 
 test("timeout bounds a hung worker and removal waits for confirmed death", async () => {
