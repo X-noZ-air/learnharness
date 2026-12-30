@@ -6,6 +6,10 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { createLocalSttModel, type LocalSttModelSpec, PARAKEET_V3 } from "../src/server/local-stt/model.ts";
 
+import { control, maintenanceStatus, mutation } from "../src/core/maintenance.ts";
+import { localSttDownloadResponse } from "../src/server/local-stt/http.ts";
+import { newDrainAttempt } from "./helpers/maintenance-attempt.ts";
+
 const text = "abc";
 const spec: LocalSttModelSpec = { id: "fixture", label: "Fixture", repo: "repo/model", revision: "revision", files: [
 	{ name: "tokens.txt", size: text.length, sha256: createHash("sha256").update(text).digest("hex") },
@@ -40,6 +44,35 @@ test("explicit download verifies and atomically publishes model; status alone do
 	assert.ok(!fs.existsSync(`${dir}.partial`));
 	await model.remove();
 	assert.equal(model.status().state, "missing");
+});
+
+test("maintenance waits after the download response until publication and refuses a late download", async t => {
+	const bytes = Promise.withResolvers<Response>();
+	const { model, dir } = fixture(t, async () => bytes.promise);
+	const previous = process.env.LH_MAINTENANCE_SOCKET;
+	process.env.LH_MAINTENANCE_SOCKET = "/unused/dictation-model.sock";
+	const post = mutation(() => localSttDownloadResponse({ model, transcriber: {
+		async transcribe() { throw new Error("transcription was not requested"); }, async stop() {},
+	} }));
+	assert.equal((await post()).status, 200);
+	const published = model.download();
+	const held = control("drain", undefined, undefined, newDrainAttempt());
+	try {
+		assert.equal(held.counts["write-request"], 1);
+		assert.equal((await post()).status, 503);
+		bytes.resolve(new Response(text));
+		await published;
+		assert.deepEqual(maintenanceStatus().counts, {});
+		assert.equal(maintenanceStatus().drained, true);
+		assert.equal(fs.readFileSync(path.join(dir, "tokens.txt"), "utf8"), text);
+		assert.equal(fs.existsSync(`${dir}.partial`), false);
+	} finally {
+		bytes.resolve(new Response(text));
+		await published.catch(() => {});
+		control("resume", held.generation);
+		if (previous === undefined) delete process.env.LH_MAINTENANCE_SOCKET;
+		else process.env.LH_MAINTENANCE_SOCKET = previous;
+	}
 });
 
 test("rejects wrong hash, short and oversized downloads and cleans up partial files", async (t) => {

@@ -1,4 +1,4 @@
-import { tracked, unknownPluginLoaded } from "../core/maintenance.ts";
+import { admissionClosed, tracked, unknownPluginLoaded, whenOpen } from "../core/maintenance.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -465,7 +465,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					const sidecar = path.join(process.cwd(), "scripts", "plugin-loader.cjs");
 					const nativeRequire = createRequire(sidecar);
 					const loader = nativeRequire(sidecar) as { load(filename: string): PluginBackendModule };
-					if (pkg.info.origin !== "core" || !["flashcards", "drawing-pad", "coding-questions", "rich-code-blocks"].includes(manifest.id)) unknownPluginLoaded();
+					if (pkg.info.origin !== "core" || !["flashcards", "drawing-pad", "coding-questions", "rich-code-blocks", "session-notes"].includes(manifest.id)) unknownPluginLoaded();
 					pkg.backend = loader.load(entry);
 					if (!pkg.backend || typeof pkg.backend.activate !== "function") throw new Error("Plugin backend must export activate(context)");
 				}
@@ -884,8 +884,13 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			cancelAutomaticTimer = undefined;
 			if (gate.aborted || disposed) return;
 			if (clock.now() < nextAutomaticPass) { scheduleAutomaticPass(); return; }
+			if (admissionClosed()) {
+				whenOpen(() => { if (!gate.aborted) scheduleAutomaticPass(); });
+				return;
+			}
 			automaticPassRunning = true;
-			background(runAutomaticPass(gate, bootCatalog).finally(() => { automaticPassRunning = false; scheduleAutomaticPass(); }));
+			background(tracked("plugin-writer", () => runAutomaticPass(gate, bootCatalog), true)
+				.finally(() => { automaticPassRunning = false; scheduleAutomaticPass(); }));
 		}, Math.max(0, nextAutomaticPass - clock.now()));
 	}
 

@@ -35,7 +35,7 @@ async function readFile(file: string): Promise<NoteSnapshot> {
   }
 }
 
-type Context = Pick<PluginBackendContext, "dataDirectory" | "signal" | "handle"> & {
+type Context = Pick<PluginBackendContext, "dataDirectory" | "signal" | "handle" | "trackWork"> & {
   learning: Pick<PluginBackendContext["learning"], "getSession">;
 };
 
@@ -74,7 +74,7 @@ export function activate(ctx: Context): () => Promise<void> {
       (expected !== null && (typeof expected !== "string" || !/^[a-f0-9]{64}$/.test(expected)))) {
       throw new Error("Expected note text and a valid note revision.");
     }
-    return ordered(sessionId, async (file): Promise<SaveResult> => {
+    const write = () => ordered(sessionId, async (file): Promise<SaveResult> => {
       const content = Buffer.from(text, "utf8");
       const revision = revisionOf(content);
       const prior = await readFile(file);
@@ -93,6 +93,8 @@ export function activate(ctx: Context): () => Promise<void> {
         return { status: "saved", revision };
       } finally { await rm(temporary, { force: true }); }
     });
+    // Older hosts without the maintenance protocol still support saved notes.
+    return ctx.trackWork ? ctx.trackWork(write) : write();
   });
   return async () => {
     if (disposed) return;

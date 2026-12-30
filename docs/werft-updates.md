@@ -86,7 +86,8 @@ release provenance checks remain in place.
 
 After the pull request merges, a regular poll verifies that all five stable
 release IDs and peeled SHAs from v0.8.0 through v0.9.3 are pinned in order,
-that the protected branch contains the target commit, and that no candidate
+that the protected branch contains the exact reviewed fork merge (not just
+the target upstream commit), and that no candidate
 would be displaced. It records the already adopted interval and advances the
 journal to v0.9.3. It does not open a candidate or dispatch another release
 build for that interval. The ordinary push-to-`werft` trigger publishes the

@@ -5,6 +5,8 @@ import path from "node:path";
 const id = "chat_narrow_composer";
 const longId = "chat_narrow_composer_long_id";
 const quizId = "chat_narrow_composer_quiz";
+const fastId = "chat_narrow_composer_fast";
+const fastModel = "gpt-5.3-codex";
 const model = "claude-sonnet-4-6";
 const longModel = "gemini-3.1-flash-lite-preview";
 const bar = '[data-testid="stats-bar"]';
@@ -207,14 +209,14 @@ async function recording(page, description) {
 	await page.waitForSelector(`${mic}[aria-label="Dictate"]`, { visible: true });
 }
 
-export async function checkNarrowComposer({ browser, base, data, request, child, customModel, quiz }) {
+export async function checkNarrowComposer({ browser, base, data, request, child, customModel, quiz, fastOnly = false }) {
 	const at = new Date().toISOString();
 	const levels = ["off", "minimal", "medium", "high"];
 	const pick = id => ({ model: { provider: "custom", id }, thinkingLevel: "minimal" });
 	const modelEntries = [model, longModel, customModel].map(id => ({ id, name: id, provider: "custom", reasoning: true, input: ["text"], supportedLevels: levels,
 		contextWindow: 200_000, cost: null, maxTokens: null }));
 	const slots = { strong: pick(customModel), cheap: pick(customModel), vision: pick(customModel) };
-	for (const [chat, chosen] of [[id, model], [longId, longModel], [quizId, model]]) {
+	for (const [chat, chosen] of fastOnly ? [[fastId, fastModel]] : [[id, model], [longId, longModel], [quizId, model]]) {
 		const messages = [{ id: "learner", role: "user", content: "Can we compare two small graphs?", timestamp: 1 }, {
 			id: "tutor", role: "assistant", content: [{ type: "text", text: "A triangle has three edges. Each of its three vertices has two neighbours." }],
 			api: "openai-completions", provider: "custom", model: chosen, stopReason: "stop", timestamp: 2,
@@ -222,10 +224,14 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 		}];
 		if (chat === quizId) messages.push({ ...quiz, model: chosen, timestamp: 3 });
 		await writeFile(path.join(data, "chats", `${chat}.json`), JSON.stringify({ id: chat, title: "Narrow composer controls", createdAt: at, updatedAt: at,
-			settings: pick(chosen), messages }));
+			settings: chat === fastId ? { model: { provider: "chatgpt", id: fastModel }, thinkingLevel: "high" } : pick(chosen), messages }));
 	}
 	let transcriptionCalls = 0;
-	const newPage = async (desktop = false) => {
+	const fastWrites = [];
+	const newPage = async (desktop = false, fast = false) => {
+		const strong = { model: { provider: "chatgpt", id: fastModel }, thinkingLevel: "high", fastMode: false };
+		const fastSlots = { ...slots, strong };
+		const activeSlots = fast ? fastSlots : slots;
 		const context = await browser.createBrowserContext();
 		const page = await context.newPage();
 		page.on("pageerror", error => child.diagnostic(String(error?.stack ?? error)));
@@ -234,12 +240,26 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 		await page.setRequestInterception(true);
 		page.on("request", req => {
 			const send = body => req.respond({ contentType: "application/json", body: JSON.stringify(body) });
-			if (req.url() === base + "/api/models") return send({ providers: [{ id: "custom", keyPresent: true }], slots, models: modelEntries });
-			if (req.url() === base + "/api/settings" && req.method() === "GET") return send({ settings: { models: slots, dictation: { engine: "custom", customBaseUrl: base, customModel: "audio-fixture" } }, dictationEngine: "custom" });
+			if (req.url() === base + "/api/models") return send({ providers: [{ id: "custom", keyPresent: true }, ...(fast ? [{ id: "chatgpt", keyPresent: true }] : [])], slots: activeSlots,
+				models: fast ? [...modelEntries, { ...modelEntries[0], id: fastModel, name: fastModel, provider: "chatgpt", fastServiceTier: "priority" }] : modelEntries });
+			if (fast && req.method() === "PUT" && ["/api/settings/models", `/api/chats/${fastId}/settings`].some(route => req.url() === base + route)) {
+				const session = req.url().endsWith(`/chats/${fastId}/settings`);
+				const body = JSON.parse(req.postData());
+				const next = session ? body.fastMode : body.strong.fastMode;
+				fastWrites.push(next);
+				strong.fastMode = next;
+				return send({ settings: session ? strong : { models: fastSlots } });
+			}
+			if (req.url() === base + "/api/settings" && req.method() === "GET") return send({ settings: { models: activeSlots, dictation: { engine: "custom", customBaseUrl: base, customModel: "audio-fixture" } }, dictationEngine: "custom" });
 			if (req.url() === base + "/api/stt/transcribe/custom") { transcriptionCalls++; return send({ text: "" }); }
 			return req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort();
 		});
 		await page.evaluateOnNewDocument(() => {
+			document.addEventListener("DOMContentLoaded", () => {
+				const style = document.createElement("style");
+				style.textContent = "nextjs-portal { display: none; }";
+				document.head.append(style);
+			}, { once: true });
 			navigator.mediaDevices.getUserMedia = async () => {
 				if (window.denyFixtureMic) throw new DOMException("fixture", "NotAllowedError");
 				// Use the browser's real Web Audio and worklet, not microphone
@@ -261,11 +281,47 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 		const response = await page.goto(base + route, { waitUntil: "domcontentloaded", timeout: 45_000 })
 			.catch(cause => { throw new Error(`Could not load composer fixture ${route}`, { cause }); });
 		assert.equal(response?.status(), 200, route);
-		await page.waitForSelector(mic, { visible: true });
-		await page.addStyleTag({ content: "nextjs-portal { display: none; }" });
-		await page.evaluate(() => document.fonts.ready.then(() => undefined));
+		await page.waitForFunction(selector => document.fonts.status === "loaded" &&
+			document.querySelector(selector)?.getBoundingClientRect().width > 0, {}, mic);
 	};
 	const openSession = (page, session = id) => goto(page, `/chat/${session}`);
+	if (fastOnly) {
+		for (const [surface, route] of [["home", "/"], ["draft", "/chat/new"], ["session", `/chat/${fastId}`]]) {
+			const page = await newPage(false, true);
+			try {
+				await width(page, 640, 900);
+				await goto(page, route);
+				const fast = '[data-testid="stats-fast"]';
+				await page.waitForFunction(selector => document.querySelector(selector)?.getBoundingClientRect().width > 0, {}, fast)
+					.catch(cause => { throw new Error(`${surface}: Fast control did not appear`, { cause }); });
+				const firstWrite = fastWrites.length;
+				if (surface === "session") await openPanel(page);
+				else await page.$eval(bar, node => { node.closest(".lh-composer-fit").style.width = "120px"; });
+				for (const [index, checked] of [false, true, false].entries()) {
+					await page.waitForFunction((selector, value) => document.querySelector(selector)?.getAttribute("aria-pressed") === String(value), {}, fast, checked);
+					const result = await page.$eval(fast, button => {
+						const rect = button.getBoundingClientRect();
+						const text = button.firstElementChild.getBoundingClientRect();
+						const toolbar = button.closest('[data-testid="stats-bar"]').getBoundingClientRect();
+						const other = [...button.parentElement.querySelectorAll("button")].filter(peer => peer !== button);
+						return {
+							text: button.textContent, fits: text.right <= rect.right && text.left >= rect.left,
+							inside: toolbar.left <= rect.left && toolbar.right >= rect.right && rect.right <= innerWidth,
+							separate: other.every(peer => { const p = peer.getBoundingClientRect(); return p.bottom <= rect.top || p.top >= rect.bottom || p.right <= rect.left || p.left >= rect.right; }),
+							reachable: button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+						};
+					});
+					assert.deepEqual(result, { text: checked ? "Fast On" : "Fast Off", fits: true, inside: true, separate: true, reachable: true }, surface);
+					if (checked) await screenshot(page, `fast-${surface}`);
+					if (index < 2) await page.click(fast);
+				}
+				assert.deepEqual(fastWrites.slice(firstWrite), [true, false], surface);
+				child.diagnostic(`Fast Off → On → Off is reachable and unclipped in the narrow ${surface} composer`);
+			} finally { await page.browserContext().close(); }
+		}
+		return;
+	}
+
 	const sessionStages = ["wide", "stats-ellipsis", "icon", "stacked", "truncated"];
 	const sweep = async (page, label, expected) => {
 		const points = await stageBoundaries(page);

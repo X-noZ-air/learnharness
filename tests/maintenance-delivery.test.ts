@@ -28,6 +28,10 @@ const { deliverJobResult, discardChatDeliveries, reconcileUserSteers, registerLi
 const chatRoute = await import("../app/api/chat/route.ts");
 const steerRoute = await import("../app/api/chats/[id]/steer/route.ts");
 const tokenRoute = await import("../app/api/stt/token/route.ts");
+const customKeyRoute = await import("../app/api/stt/custom-key/route.ts");
+const speechModelRoute = await import("../app/api/stt/local/model/route.ts");
+const catalogRoute = await import("../app/api/plugin-catalog/[id]/route.ts");
+const catalogUpdateRoute = await import("../app/api/plugin-catalog/[id]/update/route.ts");
 const modelRoute = await import("../app/api/models/route.ts");
 
 const chats: string[] = [];
@@ -308,6 +312,29 @@ test("a dictation token stays available during a hold", async (t) => {
 	assert.equal(response.status, 200);
 	assert.deepEqual(await response.json(), { token: "fixture-token" });
 	control("resume", held.generation);
+});
+
+test("maintenance refuses new speech-model, credential and catalog writes before reading input", async () => {
+	const held = control("drain", undefined, undefined, newDrainAttempt());
+	const context = { params: Promise.resolve({ id: "fixture-plugin" }) };
+	const cases = [
+		["DELETE", "/api/stt/local/model", speechModelRoute.DELETE],
+		["PUT", "/api/stt/custom-key", customKeyRoute.PUT],
+		["DELETE", "/api/stt/custom-key", customKeyRoute.DELETE],
+		["POST", "/api/plugin-catalog/fixture-plugin", catalogRoute.POST],
+		["DELETE", "/api/plugin-catalog/fixture-plugin", catalogRoute.DELETE],
+		["PUT", "/api/plugin-catalog/fixture-plugin/update", catalogUpdateRoute.PUT],
+		["POST", "/api/plugin-catalog/fixture-plugin/update", catalogUpdateRoute.POST],
+	] as const;
+	for (const [method, path, handler] of cases) {
+		const request = new Request(`http://localhost${path}`, { method, headers: { "content-type": "application/json" }, body: "{" });
+		const invoke: (req: Request, ctx: typeof context) => Promise<Response> = handler;
+		const response = await invoke(request, context);
+		assert.equal(response.status, 503, `${method} ${path}`);
+		assert.equal((await response.json()).code, "maintenance");
+		assert.equal(request.bodyUsed, false, `${method} ${path} read a refused body`);
+	}
+	assert.equal(control("status", held.generation).drained, true);
 });
 
 test("the configured API-key model catalog stays readable during a hold", async (t) => {

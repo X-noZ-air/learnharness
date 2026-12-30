@@ -17,6 +17,8 @@ import { readCommunityPluginZip } from "../src/server/community-plugin-zip.ts";
 import { verifyCommunityPluginPackage } from "../src/server/community-plugin-package.ts";
 import { publishCatalogFiles, removeCatalogFiles } from "../src/server/community-plugin-files.ts";
 import coreIds from "../core-plugins.json";
+import { control, maintenanceStatus } from "../src/core/maintenance.ts";
+import { newDrainAttempt } from "./helpers/maintenance-attempt.ts";
 import { recoverPluginTaskRecords } from "../src/store/plugin-task-records.ts";
 import { communityReleaseAsset as releaseAsset080, compatibleCommunityRelease as compatibleRelease080, parseCommunityFeed as parseFeed080 } from "./fixtures/community-catalog-v0.8.0/community-catalog.ts";
 
@@ -1663,6 +1665,37 @@ test("one automatic pass shares the feed, respects the daily cadence, and skips 
 	assert.deepEqual(f.fetched.slice(done), [], "already-Ready plugins don't need another feed or ZIP");
 	assert.deepEqual(fs.readFileSync(f.pending), pending);
 	assert.equal(catalogSettings(f, otherId).pending?.sha256, otherPin.sha256);
+});
+
+test("maintenance blocks a new automatic pass and waits for an admitted disabled plugin update to publish", async t => {
+	const f = await readyToStage(t), asset = holdResponse();
+	await optInAfterBoot(f);
+	assert.equal(f.host.list().find(plugin => plugin.id === id)?.enabled, false);
+	f.network.asset = asset.handle;
+	const previous = process.env.LH_MAINTENANCE_SOCKET;
+	process.env.LH_MAINTENANCE_SOCKET = "/unused/catalog-drain.sock";
+	let hold = control("drain", undefined, undefined, newDrainAttempt());
+	try {
+		const before = f.fetched.length;
+		await f.clock.advance(DAY);
+		assert.equal(f.fetched.length, before, "no download starts while drained");
+		assert.equal(maintenanceStatus().drained, true);
+		control("resume", hold.generation);
+		await f.clock.advance();
+		await asset.began;
+		hold = control("drain", undefined, undefined, newDrainAttempt());
+		assert.deepEqual(maintenanceStatus().counts, { "plugin-writer": 1 });
+		assert.equal(fs.existsSync(f.pending), false);
+		asset.finish();
+		await f.clock.advance();
+		assert.equal(catalogSettings(f).pending?.sha256, f.pin.sha256);
+		assert.equal(maintenanceStatus().drained, true, "publication settled before readiness");
+	} finally {
+		asset.finish();
+		if (maintenanceStatus().mode === "draining") control("resume", hold.generation);
+		if (previous === undefined) delete process.env.LH_MAINTENANCE_SOCKET;
+		else process.env.LH_MAINTENANCE_SOCKET = previous;
+	}
 });
 
 test("a persisted opt-in first checks only after leaving a Restricted cold start", async t => {

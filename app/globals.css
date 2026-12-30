@@ -370,6 +370,9 @@ body {
 		--lh-pill-caret: min(1ch, var(--lh-composer-room) * 0.1);
 		min-width: calc(var(--lh-thinking-label-width) + var(--lh-pill-caret) + 2 * var(--lh-pill-padding) + var(--lh-pill-gap) + 2px);
 	}
+	.lh-composer-model[data-fast-available] {
+		min-width: max(8ch + 2 * var(--lh-pill-padding) + 2px, var(--lh-thinking-label-width) + var(--lh-pill-caret) + 2 * var(--lh-pill-padding) + var(--lh-pill-gap) + 2px);
+	}
 	.lh-composer-model > button {
 		justify-content: space-between;
 		padding-inline: var(--lh-pill-padding);
@@ -390,6 +393,13 @@ body {
 	.lh-composer-toolbar:has(.lh-composer-stats) {
 		min-width: 6.5625rem;
 		margin-inline: min(0px, (100% - 6.5625rem) / 2);
+	}
+}
+
+@container lh-composer-fit (width < 7.75rem) {
+	.lh-composer-toolbar:has(.lh-composer-stats):has([data-fast-available]) {
+		min-width: 7.75rem;
+		margin-inline: min(0px, (100% - 7.75rem) / 2);
 	}
 }
 

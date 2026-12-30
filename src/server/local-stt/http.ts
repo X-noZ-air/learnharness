@@ -1,4 +1,5 @@
 import path from "node:path";
+import { tracked } from "../../core/maintenance.ts";
 import { DICTATION_MODELS_DIR } from "../../../config.ts";
 import type { LocalSttStatus } from "../../core/local-stt.ts";
 import { createLocalSttModel, PARAKEET_V3, type LocalSttModel } from "./model.ts";
@@ -31,7 +32,7 @@ export function localSttStatusResponse(deps: LocalSttDeps = localSttDeps()): Res
 export function localSttDownloadResponse(deps: LocalSttDeps = localSttDeps()): Response {
 	if (deps.removal) return Response.json({ error: "Model removal is in progress" }, { status: 409, headers });
 	// Errors and progress are exposed in model status, not this response.
-	deps.model.download().catch(() => {});
+	void tracked("write-request", () => deps.model.download()).catch(() => {});
 	return localSttStatusResponse(deps);
 }
 

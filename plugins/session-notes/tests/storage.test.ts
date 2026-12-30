@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { activate } from "../src/backend.ts";
+import { control, maintenanceStatus, tracked } from "../../../src/core/maintenance.ts";
+import { newDrainAttempt } from "../../../tests/helpers/maintenance-attempt.ts";
 import type { NoteSnapshot, SaveResult } from "../src/storage.ts";
 import { createDocuments, type DocumentState } from "../src/documents.ts";
 
@@ -14,7 +16,7 @@ async function backend(t: TestContext) {
   const teaching = { id: "teach", title: "Teaching fixture", createdAt: "", updatedAt: "", messages: [] };
   const practice = { ...teaching, id: "practice", kind: "practice" as const };
   const sessions = new Map([[teaching.id, teaching], [practice.id, practice]]);
-  const cleanup = activate({ dataDirectory, signal, learning: { getSession: id => sessions.get(id) ?? null }, handle(name, handler) {
+  const cleanup = activate({ dataDirectory, signal, trackWork: fn => tracked("plugin-writer", fn), learning: { getSession: id => sessions.get(id) ?? null }, handle(name, handler) {
     handlers.set(name, handler);
     return () => { handlers.delete(name); };
   } });
@@ -56,6 +58,28 @@ test("racing writers cannot silently overwrite a different note; queued reads se
   await writeFile(path.join(store.dataDirectory, "teach.md"), "outside");
   assert.deepEqual(await store.save("teach", "C", expected3), { status: "conflict" });
   assert.equal((await store.read("teach")).text, "outside");
+});
+
+test("maintenance waits through note publication and temporary-file cleanup, then refuses another save", async t => {
+  const store = await backend(t);
+  const previous = process.env.LH_MAINTENANCE_SOCKET;
+  process.env.LH_MAINTENANCE_SOCKET = "/unused/session-notes.sock";
+  const save = store.save("teach", "# A saved lesson", null);
+  const held = control("drain", undefined, undefined, newDrainAttempt());
+  try {
+    assert.deepEqual(held.counts, { "plugin-writer": 1 });
+    assert.equal((await save).status, "saved");
+    assert.deepEqual(await readdir(store.dataDirectory), ["teach.md"]);
+    assert.equal(maintenanceStatus().drained, true);
+    await assert.rejects(store.save("practice", "# Not admitted", null), /maintenance/);
+    assert.equal((await store.read("teach")).text, "# A saved lesson");
+    assert.equal((await store.read("practice")).revision, null);
+  } finally {
+    await Promise.allSettled([save]);
+    control("resume", held.generation);
+    if (previous === undefined) delete process.env.LH_MAINTENANCE_SOCKET;
+    else process.env.LH_MAINTENANCE_SOCKET = previous;
+  }
 });
 
 test("a second frontend retains its editable dirty draft across close/reopen without overwriting the first frontend", async t => {

@@ -90,27 +90,25 @@ export function StatsBar({
 	const updateFit = useCallback((modelCells: number, thinkingCells: number) => setFit({ modelCells, thinkingCells }), []);
 	const scope = useId().replace(/[^a-zA-Z0-9-]/g, "");
 	const hasStats = !!(chatId || turns.length);
-	// Query the fixed dock width, not the reflowed row. The row budget is
-	// its padding/gaps, both pills' chrome + borders, and their mono labels
-	// (including the two carets). Then add the mic and stats allowances.
 	const rowRem = 5.875;
-	// A catalog can hydrate a longer thinking label for the same model
-	// than the first-paint record knows. Reserve all built-in spellings so
-	// that never squeezes the mic or moves a breakpoint after paint.
+	// Keep the first paint and the hydrated catalog on the same thinking budget.
 	const rowCells = modelCells + Math.max(thinkingCells, longestThinkingLabel()) + 2;
-	const labeledMicRem = 2.75; // icon, gap and 12px horizontal padding per side
-	const compactStatsRem = hasStats ? 2 : 0; // 20px button + 12px gap
-	const rule = (rem: number, cells: number, px: number, style: string) =>
-		`@container lh-composer-fit (width < calc(${rem}rem + ${cells}ch + ${px}px)) { [data-lh-composer-layout="${scope}"] { ${style} } }`;
-	const queries = [
-		// The full summary can use at most 20 cells and two separator gaps.
-		hasStats && rule(rowRem + labeledMicRem + 1.5, rowCells + 7 + 20, 6, "--lh-composer-stats: compact"),
-		rule(rowRem + labeledMicRem + compactStatsRem, rowCells + 7, 6, "--lh-composer-mic: icon"),
-		rule(rowRem + 1.75 + compactStatsRem, rowCells, 4, "--lh-composer-layout: stacked"),
-		// Keep the Home switch on the left when wide and above the actions
-		// when compact. Allow for the switch (~149px) and its gap before it moves.
-		leadingSlot && rule(rowRem + labeledMicRem + 10.125, rowCells + 7, 6, "--lh-composer-leading: above"),
-	].filter(Boolean).join("\n");
+	const labeledMicRem = 2.75;
+	const compactStatsRem = hasStats ? 2 : 0;
+	const queries = [false, true].flatMap(fast => {
+		const selector = `[data-lh-composer-layout="${scope}"]${fast ? ":has([data-fast-available])" : ""}`;
+		// The third pill adds one gap, its horizontal padding, border and label.
+		const rem = rowRem + (fast ? 1.625 : 0);
+		const cells = rowCells + (fast ? modelLabelCells("Fast Off") : 0);
+		const rule = (width: number, labels: number, px: number, style: string) =>
+			`@container lh-composer-fit (width < calc(${width}rem + ${labels}ch + ${px + (fast ? 2 : 0)}px)) { ${selector} { ${style} } }`;
+		return [
+			hasStats && rule(rem + labeledMicRem + 1.5, cells + 7 + 20, 6, "--lh-composer-stats: compact"),
+			rule(rem + labeledMicRem + compactStatsRem, cells + 7, 6, "--lh-composer-mic: icon"),
+			rule(rem + 1.75 + compactStatsRem, cells, 4, "--lh-composer-layout: stacked"),
+			leadingSlot && rule(rem + labeledMicRem + 10.125, cells + 7, 6, "--lh-composer-leading: above"),
+		];
+	}).filter(Boolean).join("\n");
 	const modelChanged = useCallback((model: string | undefined) => {
 		setSelectedModel(model);
 		onModelChange?.(model);
@@ -150,7 +148,7 @@ export function StatsBar({
 			// (so its transparent gradient area never blocks scrolling) — this row
 			// must re-enable events or every control on it is dead (the model-
 			// control wave caught this live: buttons rendered, clicks never landed).
-			className="lh-composer-toolbar pointer-events-auto relative flex items-center justify-between gap-3 px-3 pt-2 text-xs text-muted-foreground has-[[data-fast-available]]:flex-wrap narrow:gap-1.5"
+			className="lh-composer-toolbar pointer-events-auto relative flex items-center justify-between gap-3 px-3 pt-2 text-xs text-muted-foreground narrow:gap-1.5"
 		>
 			{/* The summary button + its popover: the popover anchors to this
 			    wrapper, CENTERED over the button itself (owner, stats round 2)

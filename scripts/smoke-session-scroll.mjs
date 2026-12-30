@@ -188,6 +188,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 	assert.notEqual(process.platform, "win32", "This smoke uses owned POSIX process groups");
 	const ports = smokePortRange();
 	const root = path.resolve(import.meta.dirname, "..");
+	const standalone = process.env.LH_SCROLL_SMOKE_STANDALONE;
 	const home = await mkdtemp(path.join(tmpdir(), "lh-session-scroll-"));
 	const data = path.join(home, "data");
 	await mkdir(path.join(data, "chats"), { recursive: true });
@@ -207,8 +208,10 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		try { providerPort = await bindSmokePort(provider, ports); }
 		finally { await new Promise(resolve => reservation.close(resolve)); }
 		const base = `http://${loopback}:${port}`;
-		server = spawn("npm", ["run", "dev", "--", "--hostname", loopback, "--port", String(port)],
-			{ cwd: root, env: childEnv, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+		server = standalone
+			? spawn(process.execPath, ["server.js"], { cwd: path.resolve(standalone), env: { ...childEnv, HOSTNAME: loopback, PORT: String(port) }, detached: true, stdio: ["ignore", "pipe", "pipe"] })
+			: spawn("npm", ["run", "dev", "--", "--hostname", loopback, "--port", String(port)],
+				{ cwd: root, env: childEnv, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 		server.stdout.on("data", chunk => { serverOutput += chunk; });
 		server.stderr.on("data", chunk => { serverOutput += chunk; });
 		const deadline = Date.now() + 30_000;
@@ -225,6 +228,10 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		await request(base, "/api/settings/graph", "PUT", { enabled: false, rendering: false });
 		browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+		if (process.env.LH_SCROLL_SMOKE_CASE !== "narrow-composer") {
+			await t.test("narrow Fast controls", child => checkNarrowComposer({ browser, base, data, request, child, customModel: model, quiz, fastOnly: true }));
+			if (process.env.LH_SCROLL_SMOKE_CASE === "narrow-fast") return;
+		}
 		await t.test("narrow composer controls", async child => {
 			try { await checkNarrowComposer({ browser, base, data, request, child, customModel: model, quiz }); }
 			finally { await request(base, "/api/settings/appearance", "PUT", {}); }

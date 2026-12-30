@@ -35,6 +35,7 @@ SEED = {
 }
 # A normal feature PR adopts this exact stable interval as one audited merge.
 # This records an already landed change, never permission to build a candidate.
+REVIEWED_INTEGRATION = "bda351c5db97baa925abe2ab1f882411edbbc627"
 REVIEWED_ADOPTION = (
     ("v0.8.0", 469606208, "0aecb368fd47d4ad679949664c581cff74f9cce2"),
     ("v0.9.0", 483263589, "cbc191211457e289de8877a64e91919779aa601c"),
@@ -267,7 +268,8 @@ def reconcile_reviewed_adoption(api, repo, journal, base):
     repo.fork_branch(base, base_sha)
     repo.upstream_tag(target)
     if not (repo.ancestor(data["last_successful_base_sha"], base_sha)
-            and repo.ancestor(target["sha"], base_sha)
+            and repo.ancestor(REVIEWED_INTEGRATION, base_sha)
+            and repo.ancestor(target["sha"], REVIEWED_INTEGRATION)
             and all(repo.ancestor(old["sha"], new["sha"])
                     for old, new in zip([SEED, *releases], releases))):
         return
@@ -276,7 +278,7 @@ def reconcile_reviewed_adoption(api, repo, journal, base):
         raise Refusal("base_moved", "record_reviewed_adoption")
     outcome = {"state": "adopted", "upstream_tag": target["tag"],
                "reviewed_tags": [release["tag"] for release in releases],
-               "base_sha": base_sha, "recorded_at": now()}
+               "integration_sha": REVIEWED_INTEGRATION, "base_sha": base_sha, "recorded_at": now()}
     data.update(accepted=target, last_successful_base_sha=base_sha, outcome=outcome)
     journal.save()
     print(json.dumps(outcome), flush=True)
