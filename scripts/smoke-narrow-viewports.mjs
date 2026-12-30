@@ -434,9 +434,14 @@ async function typeDraftWithKeyboardOpen(page, text) {
 	return draft;
 }
 
+async function tapSendWithKeyboardOpen(page) {
+	const { left, width, top } = await bounds(page, send);
+	await page.touchscreen.tap(left + width / 2, top + 2);
+}
+
 async function submitDraftWithKeyboardOpen(page, text) {
 	await typeDraftWithKeyboardOpen(page, text);
-	await action(page, send, true);
+	await tapSendWithKeyboardOpen(page);
 	await page.setViewport(phoneViewport);
 }
 
@@ -488,7 +493,7 @@ async function checkHomeDraftRetry(page, mode = "teach") {
 	await page.setRequestInterception(true);
 	if (mode === "practice") await action(page, '[data-testid="home-mode-practice"]', true);
 	const draft = await typeDraftWithKeyboardOpen(page, opening("short viewport"));
-	await action(page, send, true);
+	await tapSendWithKeyboardOpen(page);
 	const message = await checkDraftRetryLayout(page);
 	const title = await bounds(page, "main ::-p-text(Knowledge graph)");
 	for (const selector of ['[data-testid="open-chain-table"]', '[data-testid="import-notes"]']) {
@@ -638,7 +643,7 @@ async function checkDraftRetry(origin) {
 		});
 		await page.setRequestInterception(true);
 		const draft = await typeDraftWithKeyboardOpen(page, "Practice squares after retrying session creation.");
-		await action(page, send, true);
+		await tapSendWithKeyboardOpen(page);
 		await checkDraftRetryLayout(page);
 		await checkPracticePicker(page, keyboardViewport);
 		const narrowKeyboardViewport = { ...keyboardViewport, width: 360 };

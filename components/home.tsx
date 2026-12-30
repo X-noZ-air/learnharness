@@ -280,7 +280,7 @@ export function Home({
 							{startError && <p role="alert" className="mb-2 text-sm text-destructive narrow:short:mb-0 narrow:short:leading-4">{startError}</p>}
 						</div>
 					</div>
-					<div data-attachment-composer="" className="rounded-2xl border bg-card shadow-lg narrow:short:min-h-[3.625rem]">
+					<div data-attachment-composer="" className="rounded-2xl border bg-card shadow-lg narrow:short:grid narrow:short:min-h-[3.625rem] narrow:short:grid-rows-[minmax(0,1fr)]">
 						<Composer
 							inputRef={topicInputRef}
 							value={topic}

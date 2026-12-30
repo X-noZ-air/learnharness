@@ -227,7 +227,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		await request(base, "/api/settings/models", "PUT", { strong: slot, cheap: slot, vision: slot });
 		await request(base, "/api/settings/graph", "PUT", { enabled: false, rendering: false });
 		browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps",
+				// Linux headless Chrome has no hover-capable pointer by default, even when CDP moves its mouse.
+				"--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4"] });
 		if (process.env.LH_SCROLL_SMOKE_CASE !== "narrow-composer") {
 			await t.test("narrow Fast controls", child => checkNarrowComposer({ browser, base, data, request, child, customModel: model, quiz, fastOnly: true }));
 			if (process.env.LH_SCROLL_SMOKE_CASE === "narrow-fast") return;
@@ -613,7 +615,12 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				assert.equal(response?.status(), 200);
 				await page.evaluate(() => document.fonts.ready.then(() => undefined));
 				await page.waitForFunction(() => {
+					if (matchMedia('(width < 640px)').matches) {
+						const opener = document.querySelector('button[aria-label="Open sidebar"][aria-haspopup="dialog"][aria-expanded="false"]');
+						return (opener?.getBoundingClientRect().width ?? 0) > 0 && !document.querySelector('[role="dialog"][aria-label="Sessions"]');
+					}
 					const sidebar = document.querySelector('aside.sidebar-motion');
+					if (!sidebar) return false;
 					const width = sidebar.getBoundingClientRect().width;
 					return sidebar.getAttribute('aria-hidden') === 'true' ? width < 0.1 : width >= 288;
 				});
@@ -1075,6 +1082,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						return document.activeElement === node && getComputedStyle(chevron).rotate === (wasOpen ? "none" : "90deg");
 					}, { timeout: 3000 }, selector, wasOpen);
 				};
+				assert.equal(await page.evaluate(() => matchMedia('(hover: hover) and (pointer: fine)').matches), true, "Desktop hover proof requires a fine, hover-capable pointer");
 				for (const selector of selectors) {
 					await page.hover(selector);
 					await page.waitForFunction((selector, baseColor) => getComputedStyle(document.querySelector(selector)).color !== baseColor, {}, selector, typography[0].color);

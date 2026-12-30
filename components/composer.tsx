@@ -190,7 +190,7 @@ export function Composer({
 			}}
 		>
 			{images && <LearnerImageStrip clipboard={images} />}
-			<div className="flex items-end gap-1.5">
+			<div className="flex items-end gap-1.5 narrow:short:min-h-11">
 			<PathInput
 				ref={editorRef}
 				value={value}
