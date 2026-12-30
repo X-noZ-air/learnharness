@@ -125,7 +125,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit, modelSettings
 			.then((r) => { if (!r.ok) throw new Error(`models read failed: ${r.status}`); return r.json() as Promise<{ settings: { models?: ModelsSettings } | null }>; })
 			.then((body) => {
 				if (read !== modelsRead.current) return;
-				setModels(body.settings?.models);
+				setModels(body.settings?.models ?? null);
 				if (confirmingFast) finishFastRefresh(true);
 			})
 			.catch(() => {

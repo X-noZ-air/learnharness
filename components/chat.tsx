@@ -953,7 +953,7 @@ export function Chat({
 				attempt.refused();
 			};
 			attempt.deliver();
-			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, settled, preview, beforeSteerFallback);
+			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, settled, beforeSteerFallback, preview);
 			return send(input, accepted, undefined, settled, preview);
 		});
 	};

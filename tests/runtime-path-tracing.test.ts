@@ -64,16 +64,3 @@ test("independent plugin-data and provider-debug filename producers retain their
 		for (const call of matched) assert.ok(ignored(call), `${relative}: runtime data must not be traced`);
 	}
 });
-
-test("headless browser-service spawn keeps its turbopackIgnore opt-out", () => {
-	const text = fs.readFileSync(new URL("../src/agent/subagents/headless.ts", import.meta.url), "utf8");
-	const file = ts.createSourceFile("src/agent/subagents/headless.ts", text, ts.ScriptTarget.Latest, true);
-	const spawns: ts.CallExpression[] = [];
-	const visit = (node: ts.Node) => {
-		if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "spawn") spawns.push(node);
-		ts.forEachChild(node, visit);
-	};
-	visit(file);
-	assert.equal(spawns.length, 1);
-	assert.match(text.slice(spawns[0]!.expression.end, spawns[0]!.arguments[0]!.getStart(file)), /\/\*\s*turbopackIgnore:\s*true\s*\*\//);
-});

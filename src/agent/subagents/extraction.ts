@@ -1690,6 +1690,6 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	}
 
 	return { startExtraction: startTrackedExtraction, runExtraction,
-		importNotes: input => tracked("extraction", () => importNotes(input)) };
+		importNotes: (input, onAdmitted) => tracked("extraction", () => importNotes(input, onAdmitted)) };
 }
 
