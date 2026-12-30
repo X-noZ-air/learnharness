@@ -30,13 +30,14 @@
  * lands here.
  */
 
-import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type ModelsSettings } from "@/src/core";
+import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings } from "@/src/core";
 import {
 	mutation,
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
 	clampChatLevel,
 	clampModelsLevels,
+	clearCustomSttKey,
 	effectiveSettings,
 	fileAccessConfigurationError,
 	promptOverrides,
@@ -160,6 +161,15 @@ async function handlePut(request: Request, ctx: { params: Promise<{ section: str
 	// Read-modify-write ONE section of the record; everything else rides
 	// along untouched (other sections, unknown keys — sanitize preserves).
 	const next = { ...record, [section]: sectionOut };
+	if (section === "dictation" && (record.dictation?.customBaseUrl ?? "") !== ((sectionOut as DictationSettings).customBaseUrl ?? "")) {
+		try {
+			// Rebinding must not retain a usable credential even if a later
+			// settings write fails or the old URL is subsequently restored.
+			clearCustomSttKey();
+		} catch {
+			return Response.json({ error: "Unable to clear the previous custom transcription credential." }, { status: 500 });
+		}
+	}
 	const stored = writeSettingsRecord(next);
 	// Only a successful durable write changes admission. Increasing the
 	// limit immediately drains queued requests; decreasing never cancels active work.

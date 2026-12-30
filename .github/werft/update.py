@@ -33,6 +33,15 @@ SEED = {
     "release_id": 453439314,
     "sha": "0292b85bcce080cc685f85d174a8cb2cc553a0ad",
 }
+# A normal feature PR adopts this exact stable interval as one audited merge.
+# This records an already landed change, never permission to build a candidate.
+REVIEWED_ADOPTION = (
+    ("v0.8.0", 469606208, "0aecb368fd47d4ad679949664c581cff74f9cce2"),
+    ("v0.9.0", 483263589, "cbc191211457e289de8877a64e91919779aa601c"),
+    ("v0.9.1", 484131222, "d283aa114ce106b5f3b3c4875fb599abb28e8340"),
+    ("v0.9.2", 485717444, "99b94760a4719e939d20a8347c38c2bd2e6ccf72"),
+    ("v0.9.3", 490493091, "0f4252e283bce5b37b1f91fe8e6f505287e307d5"),
+)
 HISTORICAL_REPLAY_FILES = {
     ".github/workflows/ci.yml",
     ".github/workflows/notify-website-announcement.yml",
@@ -240,6 +249,37 @@ def observe(upstream, repo, journal, releases, through, refresh=False):
     if refresh:
         journal.data["last_successful_poll_at"] = now()
         journal.save()
+
+
+def reconcile_reviewed_adoption(api, repo, journal, base):
+    data = journal.data
+    if (base != PRODUCT_BASE or data["accepted"] != SEED or data["candidate"]
+            or data.get("postponed_candidates")):
+        return
+    releases = [dict(tag=tag, release_id=release_id, sha=sha)
+                for tag, release_id, sha in REVIEWED_ADOPTION]
+    target = releases[-1]
+    pending = [data["seen"][tag] for tag in sorted(data["seen"], key=version)
+               if version(SEED["tag"]) < version(tag) <= version(target["tag"])]
+    if pending != releases:
+        return
+    base_sha = api.branch_sha(base)
+    repo.fork_branch(base, base_sha)
+    repo.upstream_tag(target)
+    if not (repo.ancestor(data["last_successful_base_sha"], base_sha)
+            and repo.ancestor(target["sha"], base_sha)
+            and all(repo.ancestor(old["sha"], new["sha"])
+                    for old, new in zip([SEED, *releases], releases))):
+        return
+    strict_guard(api, base)
+    if api.branch_sha(base) != base_sha:
+        raise Refusal("base_moved", "record_reviewed_adoption")
+    outcome = {"state": "adopted", "upstream_tag": target["tag"],
+               "reviewed_tags": [release["tag"] for release in releases],
+               "base_sha": base_sha, "recorded_at": now()}
+    data.update(accepted=target, last_successful_base_sha=base_sha, outcome=outcome)
+    journal.save()
+    print(json.dumps(outcome), flush=True)
 
 
 def classify(repo, base_sha, previous, release, replay):
@@ -646,6 +686,8 @@ def main():
             current_tag = active["tag"]
             complete(api, repo, journal, active, journal.data["seen"][current_tag], base, replay)
         observe(upstream, repo, journal, stable_releases(upstream), through, refresh=True)
+        if not replay:
+            reconcile_reviewed_adoption(api, repo, journal, base)
         for tag in sorted(journal.data["seen"], key=version):
             if not version(journal.data["accepted"]["tag"]) < version(tag) <= through:
                 continue

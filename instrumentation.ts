@@ -2,6 +2,8 @@
  * must not prevent access to existing learning data or teaching/practice. */
 export async function register() {
 	if (process.env.NEXT_RUNTIME === "nodejs") {
+		// Node's 250 ms per-address default abandons slow IPv4 connects on DNS64 networks with no IPv6 route.
+		(await import("node:net")).setDefaultAutoSelectFamilyAttemptTimeout(2000);
 		const { listenForMaintenance } = await import("./src/server/maintenance-socket.ts");
 		const { admissionClosed, maintenanceEnabled, tracked, whenOpen } = await import("./src/core/maintenance.ts");
 		if (maintenanceEnabled()) {
