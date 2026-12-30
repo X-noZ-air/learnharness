@@ -53,7 +53,7 @@ import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { JobsContext, SavedDispatchReturnsContext, savedDispatchReturns } from "@/components/jobs-context";
-import { StatsBar } from "@/components/stats-bar";
+import { StatsBar, type ComposerDictationSlot } from "@/components/stats-bar";
 import { waitForFastSave, type ComposerModelSettings } from "@/components/model-picker";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
@@ -2356,7 +2356,7 @@ export function Chat({
 					cliContextWindow={cliContextWindowOf(nativeMessages)}
 					pricing={pricing}
 					onReserve={reportDockReserve}
-					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
+					dictationSlot={{ controls: <DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />, error: dictation.error }}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
 					setupCta={
@@ -2759,7 +2759,7 @@ export function DockOverlay({
 	onOpenPlan: () => void;
 	/** The dictation strip (STT wave): rendered in the stats bar's middle
 	 *  slot — the mic button + live meter (components/dictation.tsx). */
-	dictationSlot?: React.ReactNode;
+	dictationSlot?: ComposerDictationSlot;
 	/** Esc in a pending question's field stops dictation (the strip is the
 	 *  stats bar's; the stop belongs to the page-owned hook, threaded down). */
 	dictationCancel?: () => void;

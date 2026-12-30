@@ -236,7 +236,7 @@ export function DraftShell({
 								</div>
 								<StatsBar
 									modelSettingsRef={modelSettingsRef}
-									dictationSlot={<DictationBar dictation={dictation} disabled={busy} />}
+									dictationSlot={{ controls: <DictationBar dictation={dictation} disabled={busy} />, error: dictation.error }}
 									turns={[]}
 								/>
 							</div>

@@ -305,7 +305,7 @@ export function Home({
 					    pills write /api/settings/models). */}
 					<StatsBar
 						modelSettingsRef={strongFastSaveRef}
-						dictationSlot={<DictationBar dictation={dictation} disabled={busy} />}
+						dictationSlot={{ controls: <DictationBar dictation={dictation} disabled={busy} />, error: dictation.error }}
 						turns={[] as TurnUsage[]}
 						leadingSlot={
 							<div className="flex min-w-0 shrink-[0.25] items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="home-mode-switch">

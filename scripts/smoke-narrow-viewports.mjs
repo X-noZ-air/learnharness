@@ -32,7 +32,7 @@ const backdrop = '[data-testid="sidebar-backdrop"]';
 const teaching = '[data-testid="new-session"]';
 const content = "[data-session-surface]";
 const modelButton = '[data-testid="stats-model"]';
-const startDictation = 'main button[aria-label="Start dictation"]';
+const startDictation = 'main [data-testid="dictation-toggle"]';
 const preparationDraft = "Explain the square after the preparation failure.";
 const preparationError = "The drawing could not be exported. ".repeat(16).trim();
 const preparationReply = "The retry reached the teacher with the original draft.";
@@ -173,13 +173,56 @@ async function checkVerticalHitTargets(page, selector) {
 async function checkHomeDictation(page, viewport) {
 	await page.waitForFunction((selector, id) => document.querySelector(selector)?.textContent.includes(id), {}, modelButton, modelId);
 	const minimum = isNarrow(viewport) ? 44 : 0;
-	await bounds(page, startDictation, minimum);
+	const mic = await bounds(page, startDictation, minimum);
+	const control = await page.$(startDictation);
+	assert.equal((await page.accessibility.snapshot({ root: control })).name, "Dictate");
+	if (viewport === phoneViewport) console.log(`Phone idle microphone: ${mic.width}x${mic.height} CSS pixels`);
 	await bounds(page, `${startDictation} svg`, 12);
 	await checkVerticalHitTargets(page, `${startDictation}:enabled`);
 	for (const selector of ['[data-testid="home-mode-teach"]', '[data-testid="home-mode-practice"]', modelButton]) {
 		await bounds(page, selector, minimum);
 		await checkVerticalHitTargets(page, selector);
 	}
+}
+
+async function checkDeniedDictation(origin, providerPort) {
+	const config = await fetch(origin + "/api/settings/dictation", {
+		method: "PUT", headers: { "content-type": "application/json" },
+		body: JSON.stringify({ engine: "custom", customBaseUrl: `http://127.0.0.1:${providerPort}/v1`, customModel: modelId }),
+	});
+	assert.equal(config.status, 200, await config.text());
+	const context = await browser.createBrowserContext();
+	try {
+		await context.overridePermissions(origin, []);
+		const page = await context.newPage();
+		page.on("pageerror", error => pageErrors.push(error.message));
+		await page.setViewport(phoneViewport);
+		await page.evaluateOnNewDocument(() => {
+			const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+			navigator.mediaDevices.getUserMedia = (...args) => {
+				document.documentElement.dataset.micRequests = String(Number(document.documentElement.dataset.micRequests ?? 0) + 1);
+				return open(...args);
+			};
+		});
+		await page.goto(origin, { waitUntil: "load" });
+		await page.evaluate(() => document.fonts.ready.then(() => true));
+		await checkHomeDictation(page, phoneViewport);
+		const status = 'main [data-testid="dictation-status"][role="status"]';
+		for (const attempt of [1, 2]) {
+			await action(page, startDictation, true);
+			await page.waitForFunction(count => Number(document.documentElement.dataset.micRequests) === count, {}, attempt);
+			await page.waitForSelector('main [data-dictation-error]:enabled', { visible: true });
+			const error = await bounds(page, status);
+			const retry = await bounds(page, startDictation, 44);
+			const model = await bounds(page, modelButton, 44);
+			assert.ok(error.top >= Math.max(retry.bottom, model.bottom), "the status is outside the controls row");
+			assert.deepEqual(await page.$eval(status, el => [el.textContent.trim(), getComputedStyle(el).overflowWrap]),
+				["Microphone permission denied", "anywhere"]);
+			await checkVerticalHitTargets(page, startDictation);
+			await checkVerticalHitTargets(page, modelButton);
+		}
+	} finally { await context.close(); }
+	console.log("Phone microphone refusal and retry passed without hover");
 }
 
 async function waitForInlineSidebar(page) {
@@ -777,6 +820,7 @@ try {
 	}
 
 	await configureModel(origin, providerPort);
+	await checkDeniedDictation(origin, providerPort);
 	await checkHomeAndChatWithKeyboardOpen(origin);
 	await checkHomePracticeRetry(origin);
 	console.log("Short home retry, practice picker, and chat preparation retry passed");

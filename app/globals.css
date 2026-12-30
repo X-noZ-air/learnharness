@@ -298,11 +298,15 @@ body {
 	outline-offset: -2px;
 }
 .lh-composer-dictation > button { padding-inline: 0.75rem; }
-/* Error copy remains in the accessible name and hint; the red mic and
-   short label cannot grow the lane. */
+/* Keep the short retry label in the lane; the narrow composer renders the
+   error on its own line outside the clip. */
 .lh-composer-dictation [data-dictation-error] > svg { color: var(--color-destructive); }
 .lh-composer-dictation .lh-dictate-error { display: none; }
 .lh-composer-dictation .lh-dictate-retry { display: inline; }
+
+@media (width < 640px) and (pointer: coarse) {
+	.lh-composer-dictation > button { min-height: 2.75rem; }
+}
 
 .lh-composer-stats { flex: none; }
 .lh-composer-summary { display: block; }

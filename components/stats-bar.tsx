@@ -10,6 +10,8 @@ import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { Hint } from "@/components/ui/hint";
 
+export type ComposerDictationSlot = { controls: ReactNode; error: string | null };
+
 export function formatContextMeasurement(tokens: number | null, limit: number | null): string {
 	const numerator = tokens === null ? "?" : formatTokens(tokens);
 	return limit === null ? numerator : `${numerator} / ${formatTokens(limit)}`;
@@ -70,11 +72,7 @@ export function StatsBar({
 	/** In a session, the unclipped page body keeps the panel in the same
 	 * paint and interaction stratum as the dock and newer session views. */
 	portalHostRef?: RefObject<HTMLElement | null>;
-	/** The dictation strip (STT wave, 2026-09-17): the row's middle is dead
-	 *  space between the session data and the model control — the mic
-	 *  button lives there, and while recording the meter unfurls to fill
-	 *  whatever width the row has (owner placement). */
-	dictationSlot?: ReactNode;
+	dictationSlot?: ComposerDictationSlot;
 	/** The row's LEFT edge (practice sessions, 2026-10-04): the home
 	 *  composer's teach | practice switch rides here — before the session
 	 *  data (which renders nothing pre-chat on that surface). */
@@ -250,10 +248,15 @@ export function StatsBar({
 			)}
 			{/* Stretch dictation against the picker pair, not the wrapped stats. */}
 			<div className="lh-composer-actions">
-				{dictationSlot && <div className="lh-composer-dictation">{dictationSlot}</div>}
+				{dictationSlot && <div className="lh-composer-dictation">{dictationSlot.controls}</div>}
 				<ModelControl chatId={chatId} onModelChange={modelChanged} seed={seed} onFit={updateFit} modelSettingsRef={modelSettingsRef} />
 			</div>
 		</div>
+		{dictationSlot?.error && (
+			<p role="status" data-testid="dictation-status" className="hidden px-3 pt-1 text-xs text-destructive wrap-anywhere narrow:block">
+				{dictationSlot.error}
+			</p>
+		)}
 		</div>
 		</div>
 	);
