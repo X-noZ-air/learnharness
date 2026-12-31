@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { fuzzyScore } from "@/src/core";
 
 /** The model picker's search, arrow-walk, row styling and scrolling machine.
@@ -8,7 +8,7 @@ import { fuzzyScore } from "@/src/core";
  * The caller owns the shared MenuShell and dismissal behavior. */
 export function SearchMenuList<T>({
 	items, itemKey, searchTerms, compare, prioritize, isSelected, onPick, renderItem, action,
-	searchTestid, listTestid, optionTestid, placeholder, ariaLabel, loading, empty,
+	searchTestid, listTestid, optionTestid, placeholder, ariaLabel, loading, empty, emptyAction,
 	disabled = false,
 }: {
 	items: readonly T[] | undefined;
@@ -30,12 +30,17 @@ export function SearchMenuList<T>({
 	ariaLabel?: string;
 	loading?: string;
 	empty: string;
+	/** Optional button under the no-match line. Down enters it and the
+	 *  caller can return focus to search without a native Tab traversal. */
+	emptyAction?: (buttonRef: RefObject<HTMLButtonElement | null>, focusSearch: () => void) => ReactNode;
 	disabled?: boolean;
 }) {
 	const [query, setQuery] = useState("");
 	const [menuIdx, setMenuIdx] = useState<number | "action" | null>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
+	const emptyActionRef = useRef<HTMLButtonElement>(null);
 	const listRef = useRef<HTMLUListElement>(null);
+	const focusSearch = () => searchRef.current?.focus();
 
 	useEffect(() => { searchRef.current?.focus(); }, []);
 	useEffect(() => {
@@ -79,7 +84,12 @@ export function SearchMenuList<T>({
 				if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 					event.preventDefault();
 					event.stopPropagation();
-					if (disabled || rows.length === 0) return;
+					if (disabled) return;
+					if (rows.length === 0) {
+						const action = emptyActionRef.current;
+						if (event.key === "ArrowDown" && action && !action.disabled) action.focus();
+						return;
+					}
 					setMenuIdx((current) => {
 						const position = rows.findIndex((row) => row.index === current);
 						const next = event.key === "ArrowDown"
@@ -100,7 +110,7 @@ export function SearchMenuList<T>({
 			className="lh-input mb-1.5 w-full rounded-lg border bg-background px-2 py-1.5 text-foreground outline-none focus:ring-1 focus:ring-ring"
 		/>
 		{!items && loading && <div className="px-2 py-3 text-center text-muted-foreground">{loading}</div>}
-		{items && results.length === 0 && <div className="px-2 py-3 text-center text-muted-foreground">{empty}</div>}
+		{items && results.length === 0 && <div className="px-2 py-3 text-center text-muted-foreground">{empty}{!disabled && emptyAction?.(emptyActionRef, focusSearch)}</div>}
 		<ul ref={listRef} data-testid={listTestid} className="flex max-h-72 flex-col overflow-y-auto px-1">
 			{rows.map((row) => <li key={row.key}>
 				<button

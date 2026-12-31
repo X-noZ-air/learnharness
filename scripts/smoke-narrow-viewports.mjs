@@ -32,7 +32,7 @@ const backdrop = '[data-testid="sidebar-backdrop"]';
 const teaching = '[data-testid="new-session"]';
 const content = "[data-session-surface]";
 const modelButton = '[data-testid="stats-model"]';
-const startDictation = 'main button[aria-label="Start dictation"]';
+const startDictation = 'main [data-testid="dictation-toggle"]';
 const preparationDraft = "Explain the square after the preparation failure.";
 const preparationError = "The drawing could not be exported. ".repeat(16).trim();
 const preparationReply = "The retry reached the teacher with the original draft.";
@@ -48,7 +48,7 @@ const modelRequests = [];
 const stub = createServer(async (request, response) => {
 	if (request.method === "GET" && request.url === "/v1/models") {
 		response.writeHead(200, { "content-type": "application/json" });
-		response.end(JSON.stringify({ object: "list", data: [{ id: modelId, object: "model" }] }));
+		response.end(JSON.stringify({ object: "list", data: [{ id: modelId, object: "model", input_modalities: ["text", "image"] }] }));
 		return;
 	}
 	if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
@@ -173,13 +173,56 @@ async function checkVerticalHitTargets(page, selector) {
 async function checkHomeDictation(page, viewport) {
 	await page.waitForFunction((selector, id) => document.querySelector(selector)?.textContent.includes(id), {}, modelButton, modelId);
 	const minimum = isNarrow(viewport) ? 44 : 0;
-	await bounds(page, startDictation, minimum);
+	const mic = await bounds(page, startDictation, minimum);
+	const control = await page.$(startDictation);
+	assert.equal((await page.accessibility.snapshot({ root: control })).name, "Dictate");
+	if (viewport === phoneViewport) console.log(`Phone idle microphone: ${mic.width}x${mic.height} CSS pixels`);
 	await bounds(page, `${startDictation} svg`, 12);
 	await checkVerticalHitTargets(page, `${startDictation}:enabled`);
 	for (const selector of ['[data-testid="home-mode-teach"]', '[data-testid="home-mode-practice"]', modelButton]) {
 		await bounds(page, selector, minimum);
 		await checkVerticalHitTargets(page, selector);
 	}
+}
+
+async function checkDeniedDictation(origin, providerPort) {
+	const config = await fetch(origin + "/api/settings/dictation", {
+		method: "PUT", headers: { "content-type": "application/json" },
+		body: JSON.stringify({ engine: "custom", customBaseUrl: `http://127.0.0.1:${providerPort}/v1`, customModel: modelId }),
+	});
+	assert.equal(config.status, 200, await config.text());
+	const context = await browser.createBrowserContext();
+	try {
+		await context.overridePermissions(origin, []);
+		const page = await context.newPage();
+		page.on("pageerror", error => pageErrors.push(error.message));
+		await page.setViewport(phoneViewport);
+		await page.evaluateOnNewDocument(() => {
+			const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+			navigator.mediaDevices.getUserMedia = (...args) => {
+				document.documentElement.dataset.micRequests = String(Number(document.documentElement.dataset.micRequests ?? 0) + 1);
+				return open(...args);
+			};
+		});
+		await page.goto(origin, { waitUntil: "load" });
+		await page.evaluate(() => document.fonts.ready.then(() => true));
+		await checkHomeDictation(page, phoneViewport);
+		const status = 'main [data-testid="dictation-status"][role="status"]';
+		for (const attempt of [1, 2]) {
+			await action(page, startDictation, true);
+			await page.waitForFunction(count => Number(document.documentElement.dataset.micRequests) === count, {}, attempt);
+			await page.waitForSelector('main [data-dictation-error]:enabled', { visible: true });
+			const error = await bounds(page, status);
+			const retry = await bounds(page, startDictation, 44);
+			const model = await bounds(page, modelButton, 44);
+			assert.ok(error.top >= Math.max(retry.bottom, model.bottom), "the status is outside the controls row");
+			assert.deepEqual(await page.$eval(status, el => [el.textContent.trim(), getComputedStyle(el).overflowWrap]),
+				["Microphone permission denied", "anywhere"]);
+			await checkVerticalHitTargets(page, startDictation);
+			await checkVerticalHitTargets(page, modelButton);
+		}
+	} finally { await context.close(); }
+	console.log("Phone microphone refusal and retry passed without hover");
 }
 
 async function waitForInlineSidebar(page) {
@@ -391,9 +434,14 @@ async function typeDraftWithKeyboardOpen(page, text) {
 	return draft;
 }
 
+async function tapSendWithKeyboardOpen(page) {
+	const { left, width, top } = await bounds(page, send);
+	await page.touchscreen.tap(left + width / 2, top + 2);
+}
+
 async function submitDraftWithKeyboardOpen(page, text) {
 	await typeDraftWithKeyboardOpen(page, text);
-	await action(page, send, true);
+	await tapSendWithKeyboardOpen(page);
 	await page.setViewport(phoneViewport);
 }
 
@@ -445,7 +493,7 @@ async function checkHomeDraftRetry(page, mode = "teach") {
 	await page.setRequestInterception(true);
 	if (mode === "practice") await action(page, '[data-testid="home-mode-practice"]', true);
 	const draft = await typeDraftWithKeyboardOpen(page, opening("short viewport"));
-	await action(page, send, true);
+	await tapSendWithKeyboardOpen(page);
 	const message = await checkDraftRetryLayout(page);
 	const title = await bounds(page, "main ::-p-text(Knowledge graph)");
 	for (const selector of ['[data-testid="open-chain-table"]', '[data-testid="import-notes"]']) {
@@ -486,6 +534,62 @@ async function checkHomePracticeRetry(origin) {
 	}
 }
 
+async function checkHomeImageRetry(origin) {
+	const { context, page } = await newClient(origin, phoneViewport);
+	try {
+		let starts = 0;
+		const submissions = [];
+		page.on("request", request => {
+			const pathname = new URL(request.url()).pathname;
+			if (request.method() === "POST") {
+				if (pathname === "/api/chats" && ++starts === 1) return request.respond({ status: 503 });
+				if (pathname === "/api/chat") submissions.push(JSON.parse(request.postData()).input);
+			}
+			return request.continue();
+		});
+		await page.setRequestInterception(true);
+		const draft = await typeDraftWithKeyboardOpen(page, opening("short viewport with a diagram"));
+		const diagram = await page.$eval(input, async editor => {
+			const canvas = document.createElement("canvas");
+			canvas.width = canvas.height = 64;
+			const brush = canvas.getContext("2d");
+			brush.fillRect(8, 8, 48, 48);
+			brush.clearRect(12, 12, 40, 40);
+			const draftDiagram = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+			brush.beginPath(); brush.moveTo(8, 8); brush.lineTo(56, 56); brush.stroke();
+			const finalDiagram = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+			const clipboardData = new DataTransfer();
+			clipboardData.items.add(new File([draftDiagram], "square.png", { type: "image/png" }));
+			clipboardData.items.add(new File([finalDiagram], "diagonal.png", { type: "image/png" }));
+			editor.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+			return canvas.toDataURL("image/png").split(",")[1];
+		});
+		const pending = '[data-testid="pending-images"]';
+		const discard = `${pending} [aria-label="Remove square.png"]`;
+		const retained = `${pending} img[alt="diagonal.png"]`;
+		await page.waitForSelector(retained);
+		await tapSendWithKeyboardOpen(page);
+		await page.waitForSelector('main [role="alert"]');
+		await checkVerticalHitTargets(page, discard);
+		await checkDraftRetryLayout(page);
+		await checkHomeDictation(page, keyboardViewport);
+		await action(page, discard, true);
+		await page.waitForSelector(discard, { hidden: true });
+		await checkVerticalHitTargets(page, retained);
+		assert.equal(submissions.length, 0, "a refused start does not send the opening attachment");
+		await tapSendWithKeyboardOpen(page);
+		await page.waitForFunction(() => /^\/chat\/chat_/.test(location.pathname));
+		await page.setViewport(phoneViewport);
+		await readText(page, lesson);
+		assert.equal(starts, 2);
+		assert.equal(submissions.length, 1);
+		assert.equal(submissions[0].text, draft);
+		assert.deepEqual(submissions[0].images, [{ type: "image", mimeType: "image/png", data: diagram }]);
+	} finally {
+		await context.close();
+	}
+}
+
 async function installPreparationFixture() {
 	const id = "viewport-preparation-smoke";
 	const directory = path.join(profile, "data", "plugins", id, "dist");
@@ -507,7 +611,7 @@ async function installPreparationFixture() {
 			});
 		}
 	`);
-	await fs.writeFile(path.join(profile, "data", "plugins-state.json"), JSON.stringify({ version: 1, enabled: { [id]: true } }));
+	await fs.writeFile(path.join(profile, "data", "plugins-state.json"), JSON.stringify({ version: 1, communityEnabled: true, enabled: { [id]: true } }));
 }
 
 async function checkChatPreparationRetry(page) {
@@ -516,6 +620,10 @@ async function checkChatPreparationRetry(page) {
 	await action(page, input, true);
 	await page.keyboard.sendCharacter([preparationDraft, ...Array(20).fill("Draft line")].join("\n"));
 	await page.waitForSelector(send + ":enabled");
+	await checkVerticalHitTargets(page, send);
+	await checkVerticalHitTargets(page, modelButton);
+	await checkVerticalHitTargets(page, '[data-testid="stats-thinking"]');
+	await checkVerticalHitTargets(page, startDictation);
 	const count = modelRequests.length;
 	await action(page, send, true);
 	const alert = 'main [data-attachment-composer] [role="alert"]';
@@ -595,7 +703,7 @@ async function checkDraftRetry(origin) {
 		});
 		await page.setRequestInterception(true);
 		const draft = await typeDraftWithKeyboardOpen(page, "Practice squares after retrying session creation.");
-		await action(page, send, true);
+		await tapSendWithKeyboardOpen(page);
 		await checkDraftRetryLayout(page);
 		await checkPracticePicker(page, keyboardViewport);
 		const narrowKeyboardViewport = { ...keyboardViewport, width: 360 };
@@ -757,6 +865,9 @@ try {
 		headless: true,
 		userDataDir: path.join(profile, "browser"),
 		args: ["--disable-background-networking", "--disable-sync", "--no-first-run",
+			// Without an audio input Chrome rejects getUserMedia with
+			// NotFoundError before it consults the microphone permission.
+			"--use-fake-device-for-media-stream",
 			// Ubuntu runners block Chrome's user-namespace sandbox.
 			...(process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : []),
 		],
@@ -777,9 +888,12 @@ try {
 	}
 
 	await configureModel(origin, providerPort);
+	await checkDeniedDictation(origin, providerPort);
 	await checkHomeAndChatWithKeyboardOpen(origin);
 	await checkHomePracticeRetry(origin);
 	console.log("Short home retry, practice picker, and chat preparation retry passed");
+	await checkHomeImageRetry(origin);
+	console.log("Short home retry kept the removable image and sent the original remaining attachment");
 	for (const viewport of viewports) {
 		await checkLesson(origin, viewport);
 		console.log(`${nameOf(viewport)}: start, new session, lesson, answer, sidebar, reload, and second client passed`);

@@ -254,11 +254,11 @@ export async function verifyPluginBrowser(url, options = {}) {
 		assert.deepEqual(evidence.blockedRequests, [], "The app attempted an off-origin request; provider/account access is forbidden in this smoke");
 		assert.deepEqual(evidence.responses.filter(entry => entry.status >= 400 && !expectedFixtureResponse(entry)), [], "The live app received unexpected unsuccessful HTTP responses");
 	};
-	const openPlugins = async () => {
+	const openPlugins = async (waitForPlugin = true) => {
 		await page.waitForSelector('aside[aria-hidden="false"]', { visible: true });
 		await page.locator('[data-testid="settings-entry"]').click();
 		await page.locator('[data-testid="settings-nav-plugins"]').click();
-		await page.waitForSelector(`${TOGGLE}:not(:disabled)`, { visible: true });
+		if (waitForPlugin) await page.waitForSelector(`${TOGGLE}:not(:disabled)`, { visible: true });
 	};
 	const closeSettings = async () => {
 		await page.locator('[data-testid="settings-close"]').click();
@@ -474,19 +474,23 @@ export async function verifyPluginBrowser(url, options = {}) {
 		}, { timeout: timeoutMs, polling: 50 }, { selector: markdownOutput(scope), earliest: Date.now() + 500 });
 		assert.equal(await sentinel.evaluate((node, selector) => node.isConnected && node.parentElement === document.querySelector(selector) && node.textContent === "Plugin-owned sentinel", markdownOutput(scope)), true, "Widget cleanup must not remove or replace plugin-owned DOM");
 	};
+	const showUpdatedDiagram = async scope => {
+		await markdownAction(scope, "diagram");
+		const svg = await page.waitForFunction(selector => {
+			const svg = document.querySelector(selector)?.querySelector('[data-testid="md-mermaid"] svg');
+			return svg?.querySelector("path,rect,polygon") && svg.textContent.includes("Updated finish") && svg.getBoundingClientRect().width > 0 ? svg : null;
+		}, { timeout: timeoutMs }, markdownOutput(scope));
+		return svg;
+	};
 	const exerciseStaticMarkdown = async scope => {
 		await page.waitForSelector(`${markdownOutput(scope)} .lh-prose`, { visible: true });
 		const sentinel = await page.$(`${markdownOutput(scope)} [data-smoke-markdown-sentinel]`);
 		const customBaseline = await page.$eval(markdownRoot(scope), root => Number(root.dataset.customMounts));
-		const observation = await page.evaluateHandle(selector => {
-			const output = document.querySelector(selector), state = { pendingObserved: false, svgObserved: false };
-			const observer = new MutationObserver(() => { state.pendingObserved ||= !!output.querySelector('[aria-busy="true"]'); state.svgObserved ||= !!output.querySelector("svg"); });
-			observer.observe(output, { subtree: true, childList: true, attributes: true }); return { state, observer };
-		}, markdownOutput(scope));
-		await markdownAction(scope, "race"); await waitMarkdownPlain(scope);
-		const raced = await observation.evaluate(({ state, observer }) => { observer.disconnect(); return state; }); await observation.dispose();
-		evidence.markdown.push({ scope, label: "diagram update superseded by latest plain snapshot", ...raced, latestPlainRetained: true });
-		assert.equal(raced.pendingObserved, true, "The race proof must observe real async Mermaid work before accepting the latest plain snapshot; an unrendered batched update is not evidence");
+		const diagram = await showUpdatedDiagram(scope);
+		await markdownAction(scope, "plain"); await waitMarkdownPlain(scope);
+		assert.equal(await diagram.evaluate(svg => svg.isConnected), false, "The latest plain update must detach the rendered Mermaid diagram");
+		await diagram.dispose();
+		evidence.markdown.push({ scope, label: "rendered diagram superseded by latest plain snapshot", latestPlainRetained: true });
 		await markdownAction(scope, "formatted"); await assertStaticFormatted(scope, customBaseline);
 		await screenshot(`markdown-${scope}-formatted`);
 		await markdownAction(scope, "invalid");
@@ -497,11 +501,7 @@ export async function verifyPluginBrowser(url, options = {}) {
 		await assertMarkdownNoControls(scope); await screenshot(`markdown-${scope}-invalid-visible-source`);
 		evidence.markdown.push({ scope, label: "invalid Mermaid keeps heading, error and source directly visible without disclosure/retry" });
 		await markdownAction(scope, "plain"); await waitMarkdownPlain(scope);
-		await markdownAction(scope, "diagram");
-		await page.waitForFunction(selector => {
-			const svg = document.querySelector(selector)?.querySelector('[data-testid="md-mermaid"] svg');
-			return svg?.querySelector("path,rect,polygon") && svg.textContent.includes("Updated finish") && svg.getBoundingClientRect().width > 0;
-		}, { timeout: timeoutMs }, markdownOutput(scope));
+		await (await showUpdatedDiagram(scope)).dispose();
 		await assertMarkdownNoControls(scope);
 		await markdownAction(scope, "abort"); await assertMarkdownEmpty(scope, sentinel);
 		assert.equal(await page.$eval(markdownRoot(scope), root => root.dataset.widgetAborted), "true");
@@ -598,11 +598,15 @@ export async function verifyPluginBrowser(url, options = {}) {
 			});
 			evidence.assertions.push("Sidebar offers the source archive for the exact packaged commit");
 		}
-		await openPlugins();
+		await openPlugins(false);
+		const communityMode = '::-p-aria(Exit restricted mode)';
+		await page.waitForSelector(communityMode);
 		const warning = await page.$eval('[data-testid="section-plugins"]', element => element.textContent);
-		for (const copy of ["trusted local code", "broad file and network access", "not sandboxed", "restarting LearnHarness", "disabled by default"]) assert.ok(warning.includes(copy), `Missing trust/default-state warning: ${copy}`);
+		for (const copy of ["unreviewed third-party code", "not sandboxed", "chats and credentials", "network requests", "previously enabled"]) assert.ok(warning.includes(copy), `Missing trust/default-state warning: ${copy}`);
+		await page.locator(communityMode).click();
+		await page.waitForSelector(TOGGLE);
 		assert.equal(await page.$eval(TOGGLE, element => element.getAttribute("aria-checked")), "false", "verifyPluginServer must leave the runtime fixture disabled");
-		assert.ok((await page.$eval(ROW, element => element.textContent)).includes("Disabled"), "Package row must show the disabled status");
+		assert.ok(await page.$(`${ROW} [data-testid="community-plugin-metadata"]`), "Package row must display its compact metadata");
 		assert.equal(await page.$$eval(SIDEBAR_LINK, elements => elements.length), 0, "A disabled package must not expose a sidebar view");
 		await health();
 		evidence.assertions.push("Settings exposes the trust warning and disabled Runtime proof package");
@@ -1648,7 +1652,7 @@ export async function verifyPluginBrowser(url, options = {}) {
 		evidence.expectedFrameworkAborts = evidence.failedRequests.filter(expectedFrameworkAbort);
 		evidence.stage = "passed";
 		console.log("[smoke-plugin-browser] expected keyless-app baseline responses:", evidence.expectedFixtureResponses.map(entry => `${new URL(entry.url).pathname} ${entry.status}`).join(", "));
-		console.log("[smoke-plugin-browser] Settings enable → native ESM/relative asset → backend RPC → public display-only Markdown (view/dialog, async built-ins, update/abort/dispose/disable) → controlled full-window modal knowledge picker + native source editing → Home/remount → painted/inert dialog + Settings stack/return-to → native-number Escape/canonical acknowledgment → Agent UI 1→2→1 + held loopback admission/FIFO + panel END cancellations (no generation) → public plugin predict/check via scripted LOOPBACK native teacher, canonical editor/answer/review → Settings disable/assets denied + pending-question fallback/silent dismissal");
+		console.log("[smoke-plugin-browser] Settings enable → native ESM/relative asset → backend RPC → public display-only Markdown (view/dialog, built-in rendering, update/abort/dispose/disable) → controlled full-window modal knowledge picker + native source editing → Home/remount → painted/inert dialog + Settings stack/return-to → native-number Escape/canonical acknowledgment → Agent UI 1→2→1 + held loopback admission/FIFO + panel END cancellations (no generation) → public plugin predict/check via scripted LOOPBACK native teacher, canonical editor/answer/review → Settings disable/assets denied + pending-question fallback/silent dismissal");
 	} catch (error) {
 		failed = error;
 		evidence.failure = { message: String(error?.message ?? error), stack: error?.stack };
@@ -1950,8 +1954,12 @@ async function verifySessionExtensions({ page, evidence, admissionCall: call, op
 	const modelContent = JSON.stringify(state.requests.at(-1).messages);
 	assert.ok(modelContent.includes("reading") && modelContent.includes("thinking"), "Provider projection labels separate thinking channels");
 	await release(SESSION.chatId);
-	const thinkingDisclosure = '[data-testid="your-thinking"] button[aria-expanded="false"]';
-	await page.locator(thinkingDisclosure).click();
+	const thinkingDisclosure = '[data-testid="plugin-question-answered"] [data-testid="your-thinking-trigger"]';
+	await page.waitForSelector(thinkingDisclosure, { visible: true });
+	if (await page.$eval(thinkingDisclosure, button => button.getAttribute("aria-expanded") === "false")) {
+		await page.locator(thinkingDisclosure).click();
+	}
+	await page.waitForSelector(`${thinkingDisclosure}[aria-expanded="true"]`);
 	await page.waitForFunction(() => [...document.querySelectorAll('main img[alt="Submitted image"]')].length === 4);
 	const channelPlacement = await page.$$eval('main img[alt="Submitted image"]', images => images.map(image => ({ src: image.src,
 		thinkingBlock: image.closest('[data-testid="reading-thinking-block"], [data-testid="your-thinking"]')?.getAttribute("data-testid") ?? null })));

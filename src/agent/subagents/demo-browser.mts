@@ -217,7 +217,7 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 	const runtime = browserServiceRuntime();
 	if (!runtime) return null;
 	const { spawn } = await import("node:child_process");
-	const proc = spawn(runtime.binary, [...runtime.appArgs, ...await demoProxySwitches()], {
+	const proc = spawn(/* turbopackIgnore: true */ runtime.binary, [...runtime.appArgs, ...await demoProxySwitches()], {
 		env: browserServiceSpawnEnv(process.env) as NodeJS.ProcessEnv,
 		stdio: ["ignore", "ignore", "pipe", "pipe", "pipe", "ipc"],
 	});

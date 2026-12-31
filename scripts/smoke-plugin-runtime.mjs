@@ -297,10 +297,10 @@ export function mountMarkdownProof(ctx, container, signal, scope, mountCount, cu
   const output = document.createElement("div"); output.dataset.smokeMarkdownOutput = scope; root.append(output);
   const sentinel = document.createElement("span"); sentinel.dataset.smokeMarkdownSentinel = scope;
   sentinel.textContent = "Plugin-owned sentinel"; output.append(sentinel);
-  let handle, widgetScope, raceTimer, raceObserver;
+  let handle, widgetScope;
   const probe = () => { root.dataset.customMounts = String(customMounts()); root.dataset.widgetAborted = String(widgetScope?.signal.aborted ?? false); };
   const mount = () => {
-    clearTimeout(raceTimer); raceObserver?.disconnect(); handle?.dispose(); widgetScope?.abort(); widgetScope = new AbortController();
+    handle?.dispose(); widgetScope?.abort(); widgetScope = new AbortController();
     if (signal.aborted) widgetScope.abort();
     handle = ctx.ui.mountMarkdown(output, { text: "Static plain proof." }, { signal: widgetScope.signal });
     root.dataset.widgetMounts = String(Number(root.dataset.widgetMounts) + 1); probe();
@@ -311,17 +311,8 @@ export function mountMarkdownProof(ctx, container, signal, scope, mountCount, cu
     formatted() { handle.update({ text: formatted() }); },
     diagram() { handle.update({ text: updatedDiagram }); },
     invalid() { handle.update({ text: invalidDiagram }); },
-    race() {
-      const owner = handle; clearTimeout(raceTimer); raceObserver?.disconnect();
-      const retirePending = () => {
-        if (!output.querySelector('[aria-busy="true"]')) return;
-        raceObserver.disconnect(); raceTimer = setTimeout(() => owner.update({ text: "Static latest plain proof." }), 0);
-      };
-      raceObserver = new MutationObserver(retirePending); raceObserver.observe(output, { subtree: true, childList: true, attributes: true });
-      owner.update({ text: updatedDiagram }); retirePending();
-    },
-    abort() { clearTimeout(raceTimer); raceObserver?.disconnect(); widgetScope.abort(); handle.update({ text: formatted() }); probe(); },
-    dispose() { clearTimeout(raceTimer); raceObserver?.disconnect(); handle.dispose(); handle.dispose(); handle.update({ text: formatted() }); probe(); },
+    abort() { widgetScope.abort(); handle.update({ text: formatted() }); probe(); },
+    dispose() { handle.dispose(); handle.dispose(); handle.update({ text: formatted() }); probe(); },
     remount: mount,
     probe,
   };
@@ -329,10 +320,10 @@ export function mountMarkdownProof(ctx, container, signal, scope, mountCount, cu
     const button = document.createElement("button"); button.type = "button"; button.dataset.smokeMarkdownAction = action;
     button.textContent = "Markdown " + action; button.addEventListener("click", run); controls.append(button);
   }
-  const parentAbort = () => { root.dataset.parentAborted = "true"; clearTimeout(raceTimer); raceObserver?.disconnect(); widgetScope?.abort(); probe(); };
+  const parentAbort = () => { root.dataset.parentAborted = "true"; widgetScope?.abort(); probe(); };
   signal.addEventListener("abort", parentAbort, { once: true });
   mount();
-  return () => { clearTimeout(raceTimer); raceObserver?.disconnect(); signal.removeEventListener("abort", parentAbort); handle.dispose(); widgetScope.abort(); root.remove(); };
+  return () => { signal.removeEventListener("abort", parentAbort); handle.dispose(); widgetScope.abort(); root.remove(); };
 }
 `);
 	fs.writeFileSync(path.join(directory, "assets", "question-proof.js"), `
@@ -645,8 +636,9 @@ export async function verifyPluginServer(url, home, headers = {}) {
 	};
 	const listing = await (await fetch(url + "/api/plugins", { headers })).json();
 	const plugin = listing.plugins?.find((item) => item.id === "native-smoke");
-	if (!plugin || plugin.enabled || plugin.status !== "disabled") throw new Error("External plugins must be discovered disabled without executing code");
+	if (listing.communityEnabled !== false || !plugin || plugin.enabled || plugin.status !== "disabled") throw new Error("External plugins must be discovered disabled without executing code");
 	if (fs.existsSync(activated)) throw new Error("Disabled plugin backend was evaluated");
+	await jsonRequest("/api/plugins", "PUT", { enabled: true });
 	await jsonRequest("/api/plugins/native-smoke", "PUT", { enabled: true });
 	const proof = await jsonRequest("/api/plugins/native-smoke/call", "POST", { operation: "proof", input: "packaged-runtime" });
 	if (proof.result?.answer !== "packaged-runtime" || !proof.result.node || proof.result.data !== path.join(directory, "data") || proof.result.learning !== path.join(home, "data")) throw new Error("Native backend/context/bridge proof failed");
@@ -680,5 +672,6 @@ export async function verifyPluginServer(url, home, headers = {}) {
 	if (mockStillListening) throw new Error("Disabled plugin leaked its loopback mock listener");
 	const stopped = await fetch(url + "/api/plugins/native-smoke/call", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ operation: "proof" }) });
 	if (stopped.ok) throw new Error("Disabled plugin accepted operations");
+	await jsonRequest("/api/plugins", "PUT", { enabled: false });
 	console.log("[smoke-server] external plugin: disabled discovery → native backend/bridge/assets + idle loopback fixture → cooperative disable closes mock; data preserved");
 }

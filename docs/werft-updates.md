@@ -63,6 +63,37 @@ release run URL or `release workflow not present` if the merged commit has no
 such workflow. A later poll can retry the handoff if GitHub disconnects before
 returning a run ID.
 
+### Reviewed adoption of v0.8.0 through v0.9.3
+
+This stable interval is integrated by one ordinary pull request, not by an
+update candidate. The original v0.8.0 protected changes were reviewed separately:
+
+| File | Reviewed effect |
+| --- | --- |
+| `.github/workflows/discord-progress.yml` | Posts to the configured native Discord webhook only in the public upstream repository. The privileged trigger grants no GitHub token permissions and never checks out or executes the pull request. The fork does not send notifications. |
+| `.github/workflows/notify-website-announcement.yml` | Removes the former upstream-only announcement dispatch and its token use. The fork's own release workflow is separate. |
+| `scripts/build-server.mjs` | Rejects broken, nested and escaping external-module links before shipping an installer. The integrated version also checks the traced runtime closure and still packages the isolated browser helper and shutdown launcher. |
+| `scripts/smoke-plan-labels.mjs` | Forces off-screen plan rows to lay out for every font so the browser assertions read current geometry. |
+| `scripts/smoke-plugin-browser.mjs` | Tests the restricted Community plugins default and opts in only in a local test profile; also retains the fork's versioned source-link check. |
+| `scripts/smoke-plugin-runtime.mjs` | Enables the disposable test plugin only after checking restricted discovery and switches Community plugins off again. |
+| `scripts/sync-community-catalog.ts` | Validates the catalog in an explicitly selected website checkout and writes generated contract files there, never the source catalog. This CLI is not called by release or candidate CI. |
+
+Later tags add a Python skills test to the standard CI workflow, native
+packaging resources and asset checks, and browser/runtime smoke scripts for
+selection, composer, transcript, panels, images and desktop preferences. The
+normal fork CI matrix, candidate isolation, required status context and
+release provenance checks remain in place.
+
+After the pull request merges, a regular poll verifies that all five stable
+release IDs and peeled SHAs from v0.8.0 through v0.9.3 are pinned in order,
+that the protected branch contains the exact reviewed fork merge (not just
+the target upstream commit), and that no candidate
+would be displaced. It records the already adopted interval and advances the
+journal to v0.9.3. It does not open a candidate or dispatch another release
+build for that interval. The ordinary push-to-`werft` trigger publishes the
+merged version. A missing, changed or unexpected tag does not qualify; later
+tags still go through the unmodified classification and CI path.
+
 To turn off the update automation, disable **Werft upstream updates** on its
 Actions page, or send `PUT /repos/X-noZ-air/learnharness/actions/workflows/werft-updates.yml/disable`.
 Cancel an in-flight update run too when an immediate stop is required. The same
