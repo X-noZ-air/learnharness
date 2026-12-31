@@ -19,7 +19,7 @@ POST /repos/X-noZ-air/learnharness/actions/workflows/werft-updates.yml/dispatche
 The response identifies the Actions run. Use the run result and the journal's
 `last_successful_poll_at` to verify a completed poll.
 
-The workflow's GitHub cron at minutes 7, 22, 37, and 52 UTC is a secondary
+The workflow's GitHub cron runs once per night at 02:17 UTC as a secondary
 trigger. The update job runs only on `X-noZ-air/learnharness`. On that fork,
 open **Actions**, select **Werft upstream updates**, and click **Enable workflow**
 if GitHub offers it. The host timer is sufficient for regular polling.
