@@ -6,23 +6,24 @@ The upstream notification jobs are restricted to the original repository.
 
 ## Trigger contract
 
-The Werft host updater owns the production polling timer. Each tick sends an
-authenticated `workflow_dispatch` request to **Werft upstream updates** on
-`werft`. Use an identity with Actions write access to the fork and omit the
-replay inputs.
+The workflow's GitHub cron is the regular trigger: **Werft upstream updates**
+runs once per night at 02:17 UTC on `werft`. The update job runs only on
+`X-noZ-air/learnharness`. On that fork, open **Actions**, select **Werft upstream
+updates**, and click **Enable workflow** if GitHub offers it. GitHub starts
+scheduled runs late under load and stops them while Actions is paused or
+disabled on the fork, so check the nightly run by its result and the journal's
+`last_successful_poll_at`.
+
+A poll can also be started by hand with an authenticated `workflow_dispatch`
+request on `werft`. Use an identity with Actions write access to the fork and
+omit the replay inputs.
 
 ```text
 POST /repos/X-noZ-air/learnharness/actions/workflows/werft-updates.yml/dispatches
 {"ref":"werft","return_run_details":true}
 ```
 
-The response identifies the Actions run. Use the run result and the journal's
-`last_successful_poll_at` to verify a completed poll.
-
-The workflow's GitHub cron runs once per night at 02:17 UTC as a secondary
-trigger. The update job runs only on `X-noZ-air/learnharness`. On that fork,
-open **Actions**, select **Werft upstream updates**, and click **Enable workflow**
-if GitHub offers it. The host timer is sufficient for regular polling.
+The response identifies the Actions run.
 
 ## Update and branch protection
 
