@@ -865,6 +865,9 @@ try {
 		headless: true,
 		userDataDir: path.join(profile, "browser"),
 		args: ["--disable-background-networking", "--disable-sync", "--no-first-run",
+			// Without an audio input Chrome rejects getUserMedia with
+			// NotFoundError before it consults the microphone permission.
+			"--use-fake-device-for-media-stream",
 			// Ubuntu runners block Chrome's user-namespace sandbox.
 			...(process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : []),
 		],
