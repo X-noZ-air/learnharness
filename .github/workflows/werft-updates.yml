@@ -2,7 +2,8 @@ name: Werft upstream updates
 
 on:
   schedule:
-    - cron: '7,22,37,52 * * * *'
+    # Once per night: 02:17 UTC is 03:17 in Berlin winter time and 04:17 in summer time.
+    - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
       replay_base:
